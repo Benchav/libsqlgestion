@@ -1,0 +1,101 @@
+# Database Diagrams
+
+LibSQLite includes a read-only database diagram workspace for SQLite and libSQL databases.
+
+The feature is intentionally designed for production safety:
+
+- It reads table and foreign-key metadata through the same `GET /databases/:id/schema` endpoint used by Studio.
+- It never runs DDL or DML against the managed database.
+- It never reads table rows.
+- It stores diagram layouts in the browser, not in the control plane or the managed database.
+- It requires no backend migration and no additional permissions.
+
+## Open the workspace
+
+Use either entry point:
+
+- Database detail → **Diagrams**
+- Studio top bar → **Diagrams**
+
+The route is:
+
+```text
+/databases/:id/diagrams
+```
+
+## What it shows
+
+- Tables and views as draggable cards.
+- Column names, types, `NULL` indicators, primary keys, and foreign keys.
+- Declared foreign-key relationships with cardinality and optionality.
+- Referenced tables that are outside the diagram (the inspector offers **Add related**).
+- Resolved and unresolved foreign keys.
+
+SQLite does not expose foreign-key constraint names or unique indexes through the schema endpoint used by this read-only view. Unique detection in this version is based on primary keys, so a one-to-one relationship backed only by a `UNIQUE` index may appear as many-to-one.
+
+## Layouts and storage
+
+Each layout is stored under:
+
+```text
+libsqlite.diagrams.v1:<userId>:<databaseId>
+```
+
+in `localStorage` for the current browser and account.
+
+This means:
+
+- Layouts are per browser profile.
+- They are not shared between users or devices.
+- Clearing browser storage removes them.
+- Use **Manage → Export JSON** to back them up or move them.
+- **Manage → Import JSON** merges imported diagrams with new IDs and names, so existing diagrams are not overwritten.
+
+The layout limit is 30 diagrams per database, 500 tables per diagram, and 512 KB per layout. These limits protect the browser and keep the workspace responsive.
+
+## Actions
+
+- **New** creates a named diagram with all tables, selected tables, or an empty canvas.
+- **Add tables** changes the tables included in the current diagram. It never deletes tables from the database.
+- **Arrange** runs a Dagre auto-layout in the selected direction (`LR` or `TB`).
+- **Detail level** switches between standard, keys only, names only, and headers only.
+- **Notation** switches between crow's foot and SQL Server / SSMS markers.
+- Double-click a table to collapse or expand it.
+- Right-click a table for focus, related tables, collapse, Studio, and remove actions.
+- Select a table or relationship to inspect columns, keys, cardinality, and referential actions.
+- **Export** supports current-view PNG, full-diagram PNG, clipboard image, print/PDF, and layout JSON.
+
+## Schema drift
+
+Each diagram stores the schema fingerprint it was created with. When the database schema changes:
+
+- Missing tables stop rendering, but their saved positions are preserved.
+- New tables appear in the Add tables picker.
+- A non-blocking banner explains the change.
+- **Acknowledge** updates the stored fingerprint without changing the layout.
+
+## Permissions and protections
+
+- Viewing requires `databases.read` and project/database access.
+- If `blockReads` is enabled, the schema request fails with the same protection error as Studio.
+- Saving a local layout is browser-only and does not require `databases.write`.
+
+## Deployment and rollback
+
+This feature is frontend-only:
+
+1. Back up the current frontend image or commit.
+2. Build with `cd frontend && npm ci && npm run test`.
+3. Rebuild only the frontend container.
+4. Verify the diagram workspace on each database.
+5. To roll back, redeploy the previous frontend image.
+
+No control-plane migration, backend restart, database change, or data migration is required.
+
+## Limitations
+
+- Read-only: tables, columns, and foreign keys cannot be changed from the canvas.
+- Diagram layouts are not server-side and are not audited.
+- View dependencies are not available in SQLite; views are rendered as nodes without relationship edges.
+- Layouts are not collaboratively edited. Two browser tabs can overwrite each other's local changes.
+- Referential actions are displayed from the FK declaration; SQLite enforcement still depends on `PRAGMA foreign_keys` for each connection.

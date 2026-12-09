@@ -10,7 +10,10 @@
     "test": "tsc --noEmit && next build"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
     "@tanstack/react-query": "^5.101.0",
+    "@xyflow/react": "^12.12.1",
+    "html-to-image": "^1.11.13",
     "lucide-react": "^1.14.0",
     "next": "^14.2.0",
     "react": "^18.3.1",

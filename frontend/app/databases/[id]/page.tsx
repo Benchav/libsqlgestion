@@ -10,7 +10,7 @@ import { DatabaseProtectionCard } from '../../../components/DatabaseProtectionCa
 import { DatabaseDangerZone } from '../../../components/DatabaseDangerZone';
 import { apiRequest } from '../../../lib/api';
 import { clearEphemeralDatabaseToken, consumeEphemeralDatabaseToken, setEphemeralDatabaseToken } from '../../../lib/token-cache';
-import { Database, Table2, Terminal, RefreshCw, Key, ChevronRight, HardDrive, CheckCircle2, XCircle, Pencil, X, Copy, Check, Zap, Eye } from 'lucide-react';
+import { Database, Table2, Terminal, RefreshCw, Key, ChevronRight, HardDrive, CheckCircle2, XCircle, Pencil, X, Copy, Check, Zap, Eye, Network } from 'lucide-react';
 
 type DatabaseDetail = {
   id: string;
@@ -455,6 +455,12 @@ export default function DatabaseDetailPage() {
               >
                 <RefreshCw size={16} className={downloadState === 'working' ? 'animate-spin' : ''} />
                 {downloadState === 'working' ? 'Downloading...' : 'Download'}
+              </button>
+              <button
+                onClick={() => router.push(`/databases/${id}/diagrams`)}
+                className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
+              >
+                <Network size={16} /> Diagrams
               </button>
               <button 
                 onClick={() => router.push(`/databases/${id}/studio`)}

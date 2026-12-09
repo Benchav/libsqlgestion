@@ -42,6 +42,15 @@ function TopBar({ isSidebarOpen, setIsSidebarOpen }: { isSidebarOpen: boolean, s
         </>
       );
     }
+    if (pathname?.includes('/diagrams')) {
+      return (
+        <>
+          <span className="text-zinc-400 cursor-pointer hover:text-zinc-200 transition-colors" onClick={() => router.push('/databases')}>Databases</span>
+          <ChevronRight className="text-zinc-600 mx-1" size={14} />
+          <span className="text-zinc-100 font-medium">Diagrams</span>
+        </>
+      );
+    }
     if (pathname?.startsWith('/databases')) return <span className="text-zinc-100 font-medium">Databases</span>;
     return null;
   };
@@ -183,7 +192,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const router = useRouter();
   const pathname = usePathname();
-  const isStudio = pathname?.includes('/studio');
+  const isStudio = pathname?.includes('/studio') || pathname?.includes('/diagrams');
 
   if (loading) {
     return (

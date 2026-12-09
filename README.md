@@ -40,6 +40,7 @@ Instead of paying for managed cloud services or struggling with monolithic setup
 - **Unified Management Panel**: Govern multiple SQLite databases from an intuitive, unified dark-mode dashboard.
 - **Account Management**: Change your email/password, create additional users, reset passwords, and manage roles from Settings.
 - **Built-in Studio**: Powerful schema browsing, data visualization, and raw query execution built right into the interface (synchronizes perfectly with your active `libsql-server` instances).
+- **Database Diagrams**: Read-only ER-style visualization of tables and foreign keys with saved local layouts, auto-arrange, focus mode, and PNG/PDF export. Diagrams never write to the managed database.
 - **libSQL-first mode**: New databases and imports are real libSQL primaries by default (shared `sqld` namespace or dedicated runtime). Legacy `LOCAL-FILE` databases remain accessible and can be migrated with `migrate:local-to-primary`.
 - **Migration Engine**: Apply, track, and execute safe migrations directly from code, CI/CD, or the API.
 - **Snapshots & Restore Points**: Scheduled, consistent SQLite snapshots and replay-verified libSQL logical backups, with point-in-time selection, selectable daily/weekly/monthly backups, tiered retention, optional offsite copies to Cloudflare R2/S3, and one-click restore into a new primary. See [Backup & Migration](docs/BACKUP_AND_MIGRATION.md).
@@ -116,6 +117,7 @@ Deep-dive into our extensive guides to master your self-hosted infrastructure:
 | [Development Guide](docs/DEVELOPMENT.md) | [Security Guide](docs/SECURITY.md) | [API Reference](docs/API.md) |
 | [Deployment Guide](docs/DEPLOYMENT.md) | [Coolify Guide](COOLIFY.md) | [Public Database Guide](docs/PUBLIC_DATABASES.md) |
 | [Deploy Checklist](DEPLOYMENT_CHECKLIST.md) | [Troubleshooting](docs/TROUBLESHOOTING.md) | [Backup & Migration](docs/BACKUP_AND_MIGRATION.md) |
+| [Database Diagrams](docs/DIAGRAMS.md) | [Frontend Guide](docs/FRONTEND.md) | [Analytics](docs/ANALYTICS.md) |
 
 <br>
 

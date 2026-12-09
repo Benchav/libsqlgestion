@@ -8,7 +8,7 @@ import { TableSidebar } from '../../../../components/studio/TableSidebar';
 import { DataGrid } from '../../../../components/studio/DataGrid';
 import { ContextMenu, type ContextMenuItem } from '../../../../components/studio/ContextMenu';
 import { SqlRunner } from '../../../../components/studio/SqlRunner';
-import { ChevronRight, X, AlertTriangle, Pencil, Plus, Trash2, Edit3, Settings2 } from 'lucide-react';
+import { ChevronRight, X, AlertTriangle, Pencil, Plus, Trash2, Edit3, Settings2, Network } from 'lucide-react';
 
 type ColumnMeta = { cid: number; name: string; type: string; notnull: number; pk: number };
 type TableSchema = { table: string; kind: 'table' | 'view'; rowCount: number | null; columns: ColumnMeta[]; foreignKeys: unknown[] };
@@ -786,6 +786,14 @@ export default function StudioPage() {
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => router.push(`/databases/${dbId}/diagrams`)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800"
+              title="Open database diagrams"
+            >
+              <Network size={13} /> Diagrams
+            </button>
             {database?.type && <span className="bg-zinc-800 text-zinc-300 px-2 py-0.5 rounded text-[11px] font-medium uppercase tracking-wider">{database.type}</span>}
             {database?.status && <span className={`px-2 py-0.5 rounded text-[11px] font-medium border uppercase tracking-wider ${database.status === 'active' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>{database.status}</span>}
           </div>

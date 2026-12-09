@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ChevronRight,
   Focus,
+  Maximize2,
   Network,
   Plus,
   Rows3,
@@ -434,6 +435,21 @@ export function DiagramWorkspace({ databaseId }: { databaseId: string }) {
     }));
   }, [schema, updateActiveLayout]);
 
+  const handleZoomToTable = useCallback((tableName: string) => {
+    setSearch('');
+    setSelectedTable(tableName);
+    setSelectedRelationshipId(null);
+    setFocusTable(null);
+    canvasRef.current?.zoomToTable(tableName, 1.05);
+  }, []);
+
+  const handleFitNeighborhood = useCallback((tableName: string) => {
+    setSearch('');
+    setSelectedTable(tableName);
+    setSelectedRelationshipId(null);
+    canvasRef.current?.fitNeighborhood(tableName);
+  }, []);
+
   const handleTableColor = useCallback((tableName: string, color: TableColor) => {
     updateActiveLayout((layout) => ({
       ...layout,
@@ -621,6 +637,16 @@ export function DiagramWorkspace({ databaseId }: { databaseId: string }) {
         },
       },
       {
+        label: 'Zoom to table',
+        icon: <Maximize2 size={14} />,
+        onClick: () => handleZoomToTable(tableName),
+      },
+      {
+        label: 'Fit table and relationships',
+        icon: <Network size={14} />,
+        onClick: () => handleFitNeighborhood(tableName),
+      },
+      {
         label: 'Add related tables',
         icon: <Plus size={14} />,
         onClick: () => handleAddRelated(tableName),
@@ -643,7 +669,7 @@ export function DiagramWorkspace({ databaseId }: { databaseId: string }) {
         onClick: () => handleRemoveTable(tableName),
       },
     ];
-  }, [databaseId, handleAddRelated, handleRemoveTable, handleToggleCollapsed, menu.table, router]);
+  }, [databaseId, handleAddRelated, handleFitNeighborhood, handleRemoveTable, handleToggleCollapsed, handleZoomToTable, menu.table, router]);
 
   const schemaChanged = Boolean(
     activeDiagram?.schemaFingerprint
@@ -729,6 +755,8 @@ export function DiagramWorkspace({ databaseId }: { databaseId: string }) {
             schemaLoading={schemaLoading}
             search={search}
             onSearchChange={setSearch}
+            tables={(schema?.tables ?? []).filter((table) => activeDiagram.layout.includedTables.includes(table.name))}
+            onSearchSelectTable={handleZoomToTable}
             onSelectDiagram={setActiveDiagram}
             onCreateDiagram={() => setDialog('create')}
             onManageDiagrams={() => setDialog('manage')}
@@ -868,6 +896,8 @@ export function DiagramWorkspace({ databaseId }: { databaseId: string }) {
                     setSelectedRelationshipId(null);
                     setFocusTable((current) => current === table ? null : table);
                   }}
+                  onZoomToTable={handleZoomToTable}
+                  onFitNeighborhood={handleFitNeighborhood}
                   onAddRelated={handleAddRelated}
                   onRemoveTable={handleRemoveTable}
                   onToggleColumn={handleToggleColumn}

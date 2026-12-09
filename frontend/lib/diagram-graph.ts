@@ -24,6 +24,7 @@ export type BuildFlowGraphInput = {
   selectedRelationshipId: string | null;
   focusTable: string | null;
   search: string;
+  onToggleCollapsed?: (tableName: string) => void;
 };
 
 export type BuiltFlowGraph = {
@@ -118,6 +119,7 @@ export function buildFlowGraph(input: BuildFlowGraphInput): BuiltFlowGraph {
       sourceColumns: [...(sourceColumnsByTable.get(table.name.toLowerCase()) ?? [])],
       targetColumns: [...(targetColumnsByTable.get(table.name.toLowerCase()) ?? [])],
       externalReferences,
+      onToggleCollapsed: input.onToggleCollapsed,
     };
 
     nodes.push({

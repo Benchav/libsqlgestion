@@ -123,6 +123,7 @@ function RelationshipEdgeComponent({
   return (
     <>
       <path
+        className="diagram-edge-visible"
         d={edgePath}
         fill="none"
         stroke={active ? '#34d399' : '#52525b'}
@@ -141,14 +142,14 @@ function RelationshipEdgeComponent({
         onMouseLeave={() => setHovered(false)}
       />
 
-      <g transform={`translate(${targetX} ${targetY}) rotate(${angle})`} style={{ pointerEvents: 'none' }}>
+      <g className="diagram-edge-marker" transform={`translate(${targetX} ${targetY}) rotate(${angle})`} style={{ pointerEvents: 'none' }}>
         {relationship.optional && <OptionalCircle x={-17} color={color} opacity={opacity} />}
         {notation === 'ssms'
           ? <SsmsKey color={color} opacity={opacity} />
           : <MarkerBar x={-6} color={color} opacity={opacity} />}
       </g>
 
-      <g transform={`translate(${sourceX} ${sourceY}) rotate(${angle})`} style={{ pointerEvents: 'none' }}>
+      <g className="diagram-edge-marker" transform={`translate(${sourceX} ${sourceY}) rotate(${angle})`} style={{ pointerEvents: 'none' }}>
         {oneToOne ? (
           notation === 'ssms'
             ? <SsmsKey color={color} opacity={opacity} />

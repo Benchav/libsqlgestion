@@ -24,18 +24,20 @@ const actions: Array<{
   title: string;
   description: string;
   icon: typeof ImageIcon;
+  recommended?: boolean;
 }> = [
-  {
-    id: 'view',
-    title: 'PNG · current view',
-    description: 'Capture exactly what is visible on the canvas.',
-    icon: ImageIcon,
-  },
   {
     id: 'full',
     title: 'PNG · full diagram',
-    description: 'Fit every table into the image before capturing.',
+    description: 'Every table and relationship, at the diagram’s native resolution.',
     icon: Download,
+    recommended: true,
+  },
+  {
+    id: 'view',
+    title: 'PNG · current view',
+    description: 'Only the area currently visible on the canvas.',
+    icon: ImageIcon,
   },
   {
     id: 'copy',
@@ -76,7 +78,8 @@ export function DiagramExportDialog({
       if (action === 'copy') setMessage('Image copied to the clipboard.');
       else if (action === 'json') setMessage('Layout JSON downloaded.');
       else if (action === 'print') setMessage('Print dialog opened.');
-      else setMessage('Image downloaded.');
+      else if (action === 'full') setMessage('Complete diagram downloaded.');
+      else setMessage('Current view downloaded.');
     } catch (caught: any) {
       setError(caught?.message || 'Export failed.');
     } finally {
@@ -101,13 +104,28 @@ export function DiagramExportDialog({
               type="button"
               onClick={() => run(action.id)}
               disabled={busy !== null}
-              className="flex w-full items-center gap-3 rounded-xl border border-zinc-800 bg-[#0b0b0d] px-4 py-3 text-left transition-colors hover:border-zinc-700 hover:bg-zinc-900 disabled:cursor-wait disabled:opacity-60"
+              className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors hover:bg-zinc-900 disabled:cursor-wait disabled:opacity-60 ${
+                action.recommended
+                  ? 'border-emerald-500/30 bg-emerald-500/[0.04] hover:border-emerald-500/40'
+                  : 'border-zinc-800 bg-[#0b0b0d] hover:border-zinc-700'
+              }`}
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-[#0f0f0f] text-zinc-400">
+              <span className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
+                action.recommended
+                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                  : 'border-zinc-800 bg-[#0f0f0f] text-zinc-400'
+              }`}>
                 <Icon size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-zinc-200">{action.title}</span>
+                <span className="flex items-center gap-2">
+                  <span className="block text-sm font-medium text-zinc-200">{action.title}</span>
+                  {action.recommended && (
+                    <span className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-emerald-300">
+                      Recommended
+                    </span>
+                  )}
+                </span>
                 <span className="mt-0.5 block text-xs text-zinc-500">{action.description}</span>
               </span>
               {busy === action.id && <span className="text-xs text-emerald-300">Working…</span>}

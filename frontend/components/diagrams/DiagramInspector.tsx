@@ -12,6 +12,7 @@ import {
   Focus,
   KeyRound,
   Link2,
+  Maximize2,
   Network,
   Plus,
   Table2,
@@ -38,6 +39,8 @@ type DiagramInspectorProps = {
   onSelectTable: (table: string | null) => void;
   onSelectRelationship: (relationshipId: string | null) => void;
   onFocusTable: (table: string) => void;
+  onZoomToTable: (table: string) => void;
+  onFitNeighborhood: (table: string) => void;
   onAddRelated: (table: string) => void;
   onRemoveTable: (table: string) => void;
   onToggleColumn: (table: string, column: string) => void;
@@ -94,6 +97,8 @@ export function DiagramInspector({
   onSelectTable,
   onSelectRelationship,
   onFocusTable,
+  onZoomToTable,
+  onFitNeighborhood,
   onAddRelated,
   onRemoveTable,
   onToggleColumn,
@@ -147,6 +152,12 @@ export function DiagramInspector({
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <button type="button" onClick={() => onFocusTable(table.name)} className="inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2.5 py-2 text-xs text-zinc-300 hover:bg-zinc-800">
                   <Focus size={13} /> Focus
+                </button>
+                <button type="button" onClick={() => onZoomToTable(table.name)} className="inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2.5 py-2 text-xs text-zinc-300 hover:bg-zinc-800">
+                  <Maximize2 size={13} /> Zoom
+                </button>
+                <button type="button" onClick={() => onFitNeighborhood(table.name)} className="inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2.5 py-2 text-xs text-zinc-300 hover:bg-zinc-800">
+                  <Network size={13} /> Relations
                 </button>
                 <button type="button" onClick={() => onAddRelated(table.name)} className="inline-flex items-center justify-center gap-1.5 rounded-md border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-2 text-xs text-emerald-300 hover:bg-emerald-500/20">
                   <Plus size={13} /> Related
@@ -423,8 +434,8 @@ export function DiagramInspector({
             </div>
 
             <div className="text-[11px] leading-5 text-zinc-600">
-              Tip: double-click a table to collapse or expand it. Select a relationship to inspect its
-              cardinality and referential actions.
+              Tip: scroll to zoom, drag to pan, and double-click a table to zoom to it. Use the chevron in
+              a table header to collapse it. Select a relationship to inspect its cardinality.
             </div>
           </div>
         )}

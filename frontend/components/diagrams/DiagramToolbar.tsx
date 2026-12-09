@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -10,10 +11,12 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Table2,
   WandSparkles,
 } from 'lucide-react';
 import type {
   DiagramOptions,
+  DiagramTable,
   LocalDiagram,
 } from '../../lib/diagram-types';
 
@@ -24,6 +27,8 @@ type DiagramToolbarProps = {
   schemaLoading: boolean;
   search: string;
   onSearchChange: (value: string) => void;
+  tables: DiagramTable[];
+  onSearchSelectTable: (tableName: string) => void;
   onSelectDiagram: (id: string) => void;
   onCreateDiagram: () => void;
   onManageDiagrams: () => void;
@@ -46,6 +51,8 @@ export function DiagramToolbar({
   schemaLoading,
   search,
   onSearchChange,
+  tables,
+  onSearchSelectTable,
   onSelectDiagram,
   onCreateDiagram,
   onManageDiagrams,
@@ -56,6 +63,31 @@ export function DiagramToolbar({
   onOptionChange,
   onExport,
 }: DiagramToolbarProps) {
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchTerm = search.trim().toLowerCase();
+
+  const searchResults = useMemo(() => {
+    if (!searchTerm) return [];
+    return tables
+      .map((table) => {
+        const tableMatches = table.name.toLowerCase().includes(searchTerm);
+        const columnMatches = table.columns
+          .filter((column) => column.name.toLowerCase().includes(searchTerm))
+          .slice(0, 3)
+          .map((column) => column.name);
+        if (!tableMatches && columnMatches.length === 0) return null;
+        return { table, columnMatches };
+      })
+      .filter((entry): entry is { table: DiagramTable; columnMatches: string[] } => Boolean(entry))
+      .slice(0, 8);
+  }, [searchTerm, tables]);
+
+  const selectSearchResult = (tableName: string) => {
+    onSearchChange('');
+    setSearchFocused(false);
+    onSearchSelectTable(tableName);
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/80 bg-[#09090b] px-4 py-2.5">
       <div className="flex min-w-0 items-center gap-2">
@@ -84,15 +116,60 @@ export function DiagramToolbar({
 
       <div className="h-5 w-px bg-zinc-800" />
 
-      <div className="relative min-w-[150px] flex-1 sm:max-w-[230px]">
+      <div className="relative min-w-[150px] flex-1 sm:max-w-[250px]">
         <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" />
         <input
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
-          placeholder="Search tables or columns"
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => setSearchFocused(false)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && searchResults[0]) {
+              event.preventDefault();
+              selectSearchResult(searchResults[0].table.name);
+            }
+            if (event.key === 'Escape') {
+              onSearchChange('');
+              setSearchFocused(false);
+              (event.target as HTMLInputElement).blur();
+            }
+          }}
+          placeholder="Search & jump to a table"
           className="h-8 w-full rounded-md border border-zinc-800 bg-[#0f0f0f] pl-8 pr-2 text-xs text-zinc-200 placeholder:text-zinc-600 outline-none transition-colors focus:border-zinc-600"
-          aria-label="Search tables or columns"
+          aria-label="Search and jump to a table"
+          aria-expanded={searchFocused && Boolean(searchTerm)}
+          role="combobox"
         />
+
+        {searchFocused && searchTerm && (
+          <div className="diagram-search-results absolute left-0 right-0 top-full z-40 mt-1 overflow-hidden rounded-xl border border-zinc-700 bg-[#111114] shadow-2xl">
+            {searchResults.length === 0 ? (
+              <div className="px-3 py-3 text-xs text-zinc-500">No tables or columns match.</div>
+            ) : searchResults.map(({ table, columnMatches }) => (
+              <button
+                key={table.name}
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => selectSearchResult(table.name)}
+                className="flex w-full items-start gap-2 border-b border-zinc-800/70 px-3 py-2.5 text-left transition-colors last:border-b-0 hover:bg-zinc-800/70"
+              >
+                <Table2 size={13} className="mt-0.5 shrink-0 text-zinc-500" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate text-xs font-medium text-zinc-200">{table.name}</span>
+                    <span className="shrink-0 text-[9px] uppercase tracking-wider text-zinc-600">{table.kind}</span>
+                  </span>
+                  <span className="mt-0.5 block truncate text-[10px] text-zinc-500">
+                    {columnMatches.length > 0
+                      ? `Columns: ${columnMatches.join(', ')}`
+                      : `${table.columns.length} columns`}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[9px] text-emerald-400">Zoom</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <button

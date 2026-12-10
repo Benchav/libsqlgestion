@@ -1,10 +1,13 @@
 import http from 'http';
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'module';
 import { createClient } from '@libsql/client';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+
+const require = createRequire(import.meta.url);
+const sqlite3 = require('sqlite3');
 
 // Configuración de prueba
 const DOMAIN = process.env.TEST_PUBLIC_DOMAIN || 'example.com';
@@ -16,7 +19,31 @@ const FULL_PUBLIC_HOST = `${SUBDOMAIN}.${DOMAIN}`;
 // Directorio temporal para la base de datos de prueba
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'libsqlite-url-test-'));
 const dbFilePath = path.join(tempDir, 'data.db');
-const db = new DatabaseSync(dbFilePath);
+const db = new sqlite3.Database(dbFilePath);
+
+function sqliteAll(sql, args = []) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, args, (error, rows) => {
+      if (error) reject(error);
+      else resolve(rows);
+    });
+  });
+}
+
+function sqliteRun(sql, args = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, args, function onRun(error) {
+      if (error) reject(error);
+      else resolve({ changes: this.changes, lastID: this.lastID });
+    });
+  });
+}
+
+function closeDatabase() {
+  return new Promise((resolve) => {
+    db.close(() => resolve());
+  });
+}
 
 // Token criptográfico de autenticación de prueba (generado en cada ejecución)
 const VALID_AUTH_TOKEN = process.env.TEST_AUTH_TOKEN || crypto.randomBytes(32).toString('hex');
@@ -59,7 +86,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/v2/pipeline') {
     let body = '';
     req.on('data', chunk => { body += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         const payload = JSON.parse(body);
         const results = [];
@@ -71,8 +98,7 @@ const server = http.createServer((req, res) => {
             const isSelect = /^\s*(SELECT|PRAGMA)\b/i.test(sql);
 
             if (isSelect) {
-              const stmt = db.prepare(sql);
-              const rows = stmt.all(...args);
+              const rows = await sqliteAll(sql, args);
               const cols = rows.length > 0 ? Object.keys(rows[0]).map(k => ({ name: k })) : [];
               const hranaRows = rows.map(row => {
                 return Object.values(row).map(val => {
@@ -98,8 +124,7 @@ const server = http.createServer((req, res) => {
                 }
               });
             } else {
-              const stmt = db.prepare(sql);
-              const info = stmt.run(...args);
+              const info = await sqliteRun(sql, args);
               results.push({
                 type: 'ok',
                 response: {
@@ -108,7 +133,7 @@ const server = http.createServer((req, res) => {
                     cols: [],
                     rows: [],
                     affected_row_count: info.changes,
-                    last_insert_rowid: info.lastInsertRowid ? String(info.lastInsertRowid) : null
+                    last_insert_rowid: info.lastID ? String(info.lastID) : null
                   }
                 }
               });
@@ -320,7 +345,7 @@ server.listen(0, '127.0.0.1', async () => {
     process.exitCode = 1;
   } finally {
     server.close();
-    db.close();
+    await closeDatabase();
     try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
   }
 });

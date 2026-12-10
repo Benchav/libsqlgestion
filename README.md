@@ -55,15 +55,15 @@ Instead of paying for managed cloud services or struggling with monolithic setup
 
 Get up and running with LibSQLite in seconds using Docker Compose or Node.js.
 
-### Option A: Running with Docker (Recommended)
+### Option A: Docker with Coolify
 
-LibSQLite ships with a robust `docker-compose.yml` for effortless production or local deployment.
+The root `docker-compose.yml` is the Coolify-oriented production stack. It expects
+the external `coolify` network and Coolify's Traefik proxy.
 
-```bash
-# Start the entire stack (Backend on port 5000, Frontend on 5001)
-docker-compose up -d --build
-```
-> The backend automatically generates and persists a secure `MASTER_KEY` if none is supplied. 
+- **Existing Coolify production**: keep using this Compose resource.
+- **New Coolify server**: use `docker-compose.coolify.yml` from the deployment kit.
+- **New standalone VPS**: use the one-command installer below; do not run the
+  Coolify Compose directly on a clean VPS.
 
 ### Option B: Local Development
 
@@ -82,6 +82,30 @@ cd ../frontend
 npm install
 npm run dev
 ```
+
+### Deploy on a new server
+
+For a new **Coolify** server, deploy `docker-compose.coolify.yml` as a Docker
+Compose resource. For an **empty VPS or Docker host**, run the one-command
+standalone installer. Both paths keep the existing production stack untouched.
+
+| Path | Guide |
+| --- | --- |
+| Coolify | [deploy/coolify/README.md](deploy/coolify/README.md) |
+| Standalone VPS | [deploy/standalone/README.md](deploy/standalone/README.md) |
+| Deployment kit overview | [deploy/README.md](deploy/README.md) |
+
+Standalone quick start:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Benchav/libsqlgestion/installproyect/install.sh | sudo bash -s -- \
+  --domain panel.example.com \
+  --email admin@example.com \
+  --mode panel
+```
+
+> The installer is for new standalone servers. Do not run it on the server that
+> already runs the Coolify production stack.
 
 <br>
 

@@ -22,8 +22,8 @@ Use these settings:
 
 - Build context: repository root or `backend/` depending on how you wire the app in Coolify.
 - Dockerfile: `backend/Dockerfile`
-- Exposed port: `3000`
-- Health check path: `/health`
+- Exposed port: `5000`
+- Health check path: `/api/v1/health`
 - If you are using Cloudflare Tunnel, make sure the hostname you expose for database traffic is reachable from your ERP and from the machine where you run migrations.
 
 ## 3. Environment variables
@@ -33,7 +33,7 @@ Set these in Coolify:
 ```env
 MASTER_KEY=<64 hex chars>
 DATABASE_FILE=/app/data/control.db
-PORT=3000
+PORT=5000
 CORS_ORIGIN=https://panel.tudominio.com
 SQLITE_STORAGE_ROOT=/app/data/sqlite
 SQLITE_DISCOVERY_PATH=/app/data/sqlite

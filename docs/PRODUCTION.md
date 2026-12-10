@@ -35,8 +35,8 @@ Suggested settings:
 
 - build context: `backend/`
 - Dockerfile: `backend/Dockerfile`
-- exposed port: `3000`
-- health check: `/health`
+- exposed port: `5000`
+- health check: `/api/v1/health`
 
 ### Backend environment variables
 
@@ -45,7 +45,7 @@ Use values like these:
 ```env
 MASTER_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 DATABASE_FILE=/app/data/control.db
-PORT=3000
+PORT=5000
 CORS_ORIGIN=https://panel.tudominio.com
 SQLITE_STORAGE_ROOT=/app/data/sqlite
 SQLITE_DISCOVERY_PATH=/app/data/sqlite-discovery
@@ -109,7 +109,7 @@ Suggested settings:
 
 - build context: `frontend/`
 - Dockerfile: `frontend/Dockerfile`
-- exposed port: `3000`
+- exposed port: `5001`
 
 ### Frontend environment variables
 
@@ -141,8 +141,8 @@ If you want wildcard hostnames later:
 5. Verify:
 
 ```text
-GET https://api.tudominio.com/health
-GET https://api.tudominio.com/ready
+GET https://api.tudominio.com/api/v1/health
+GET https://api.tudominio.com/api/v1/ready
 ```
 
 ### Step 2: create the first admin user
@@ -288,15 +288,15 @@ archiver such as Litestream.
 1. Restore the control plane database.
 2. Restore the managed SQLite tree.
 3. Verify file permissions.
-4. Verify `/health` and `/ready`.
+4. Verify `/api/v1/health` and `/api/v1/ready`.
 5. Log in and inspect projects/databases.
 
 ## 12. Operational checks
 
 Before accepting traffic:
 
-- backend responds to `/health`
-- backend responds to `/ready`
+- backend responds to `/api/v1/health`
+- backend responds to `/api/v1/ready`
 - frontend can reach `NEXT_PUBLIC_API_URL`
 - audit log writes succeed
 - storage volume is persistent

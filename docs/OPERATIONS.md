@@ -55,7 +55,7 @@ Example flow:
 API example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/projects \
+curl -X POST http://localhost:5000/api/v1/projects \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{"name":"Billing"}'
@@ -68,7 +68,7 @@ Use this when you want the platform to create a real libSQL primary.
 Example API call:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/databases \
+curl -X POST http://localhost:5000/api/v1/databases \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -99,7 +99,7 @@ Use this when you already have a `.db` file from another app or server.
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/databases/import-sqlite \
+curl -X POST http://localhost:5000/api/v1/databases/import-sqlite \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -250,7 +250,7 @@ The backend copies the file into managed storage so all databases stay unified.
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/discovery/sqlite/adopt \
+curl -X POST http://localhost:5000/api/v1/discovery/sqlite/adopt \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -271,7 +271,7 @@ Use this for remote libsql or Turso-compatible endpoints.
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/provisioning/libsql \
+curl -X POST http://localhost:5000/api/v1/provisioning/libsql \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -295,7 +295,7 @@ This is the preferred way to evolve schema without using the UI.
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/databases/<dbId>/migrations \
+curl -X POST http://localhost:5000/api/v1/databases/<dbId>/migrations \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -357,8 +357,8 @@ Best practice:
 
 If something fails, check in this order:
 
-1. `GET /health`
-2. `GET /ready`
+1. `GET /api/v1/health`
+2. `GET /api/v1/ready`
 3. control plane DB permissions
 4. storage volume permissions
 5. environment variables

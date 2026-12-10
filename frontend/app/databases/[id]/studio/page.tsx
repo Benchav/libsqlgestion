@@ -277,6 +277,7 @@ export default function StudioPage() {
 
   const visibleSchemas = tables.filter((schema) => schema.kind === activeKind);
   const currentTableSchema = tables.find((schema) => schema.table === activeTable);
+  const hasViews = tables.some((schema) => schema.kind === 'view');
 
   // Load database info
   useEffect(() => {
@@ -1102,8 +1103,23 @@ export default function StudioPage() {
                 onRowMenu={(rowIndex, event) => openContextMenu(event.clientX, event.clientY, { type: 'row', rowIndex })}
               />
             ) : activeTab === 'data' && !activeTable ? (
-              <div className="flex-1 flex items-center justify-center text-zinc-500 text-sm">
-                Select a table from the sidebar to view data.
+              <div className="flex-1 flex items-center justify-center px-6 text-center text-sm text-zinc-500">
+                {activeKind === 'view' ? (
+                  hasViews ? (
+                    'Select a view from the sidebar to inspect its data.'
+                  ) : (
+                    <div className="max-w-md">
+                      <div className="text-zinc-400">This database has no views.</div>
+                      <div className="mt-2 text-xs leading-5 text-zinc-600">
+                        Views are read-only SQL queries stored in the database. Create one with
+                        <span className="font-mono text-zinc-500"> CREATE VIEW </span>
+                        in the SQL console, then refresh the schema.
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  'Select a table from the sidebar to view data.'
+                )}
               </div>
             ) : activeTab === 'sql' ? (
               <SqlRunner

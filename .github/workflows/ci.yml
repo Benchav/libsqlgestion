@@ -79,13 +79,17 @@ jobs:
             local status=$?
             set -e
             if [ "$status" -ne 0 ]; then
-              tail -n 200 "$log_file"
-              local summary
-              summary="$(tail -n 150 "$log_file" | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tr '\n' ' ')"
+              tail -n 120 "$log_file"
+              local relevant=""
+              relevant="$(grep -aE 'FAILED|Smoke test failed|Preflight fall|AssertionError|Error:|ERR!|EPERM|EBUSY|QA|QUALITY GATE|✖|❌' "$log_file" | tail -n 40 || true)"
+              local tail_text
+              tail_text="$(tail -n 60 "$log_file")"
+              local summary="RELEVANT: ${relevant} || TAIL: ${tail_text}"
+              summary="$(printf '%s' "$summary" | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tr '\n' ' ')"
               summary="${summary//'%'/'%25'}"
               summary="${summary//$'\r'/'%0D'}"
               summary="${summary//$'\n'/'%0A'}"
-              echo "::error title=Root ${label} failed::${summary:0:14000}"
+              echo "::error title=Root ${label} failed::${summary:0:18000}"
               return "$status"
             fi
             tail -n 25 "$log_file"

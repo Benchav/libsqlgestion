@@ -1,0 +1,13 @@
+# Optional override: use an existing Traefik instead of the bundled one.
+#
+# Run without the bundled-traefik profile:
+#   docker compose -f docker-compose.standalone.yml \
+#     -f docker-compose.external-traefik.yml up -d
+#
+# The external Traefik must be attached to LIBSQLITE_NETWORK, have the Docker
+# provider enabled, and have a certificate resolver for the panel and database
+# hostnames. The installer can attach it for you.
+networks:
+  libsqlite:
+    external: true
+    name: ${LIBSQLITE_NETWORK:?LIBSQLITE_NETWORK is required}

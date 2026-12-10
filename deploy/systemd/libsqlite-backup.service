@@ -1,0 +1,13 @@
+[Unit]
+Description=LibSQLite control-plane and managed database backup
+Documentation=file://__LIBSQLITE_DIR__/scripts/backup.sh
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=LIBSQLITE_DATA_DIR=__LIBSQLITE_DIR__
+ExecStart=__LIBSQLITE_DIR__/scripts/backup.sh
+Nice=10
+IOSchedulingClass=idle

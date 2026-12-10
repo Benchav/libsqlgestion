@@ -1,0 +1,112 @@
+# LibSQLite — Coolify deployment (runtime-only).
+#
+# Deploy this file as a Coolify "Docker Compose" resource.
+# Production data MUST be a host bind mount so the dynamically created
+# libSQL runtime containers can mount the same path. Do not replace
+# /app/data with a named volume.
+#
+# Required Coolify environment variables:
+#   PANEL_DOMAIN, LIBSQLITE_DATA_DIR (optional, defaults to /srv/libsqlite)
+# Optional but recommended for public databases:
+#   DB_PUBLIC_DOMAIN, TRAEFIK_CERT_RESOLVER, TRAEFIK_ENTRYPOINT
+#
+# The Coolify proxy and the dynamic runtime containers share the configured
+# Coolify network (default: coolify). Do not put these services on two
+# networks: Traefik can pick the wrong IP and return intermittent 504s.
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    environment:
+      PORT: "5000"
+      DATABASE_FILE: /app/data/control.db
+      SQLITE_STORAGE_ROOT: /app/data/sqlite
+      SQLITE_DISCOVERY_PATH: /app/data/sqlite
+      SQLITE_DISCOVERY_ADOPT: "false"
+      CORS_ORIGIN: https://${PANEL_DOMAIN:?PANEL_DOMAIN is required}
+      ALLOW_PUBLIC_REGISTRATION: "false"
+      MASTER_KEY: ${MASTER_KEY:-}
+      DATABASE_PUBLIC_DOMAIN: ${DB_PUBLIC_DOMAIN:-}
+      DATABASE_PUBLIC_PROTOCOL: "https"
+      DATABASE_PUBLIC_HOST: ${DATABASE_PUBLIC_HOST:-}
+      LIBSQL_REQUIRE_PRIMARY: "true"
+      LIBSQL_ALLOW_LOCAL_FILE: "false"
+      LIBSQL_PRIMARY_MODE: runtime
+      LIBSQL_RUNTIME_NETWORK: ${COOLIFY_NETWORK:-coolify}
+      LIBSQL_PROXY_CONTAINER_NAME: ${COOLIFY_PROXY_CONTAINER:-coolify-proxy}
+      LIBSQL_SERVER_IMAGE: ${LIBSQL_SERVER_IMAGE:-ghcr.io/tursodatabase/libsql-server:v0.24.32}
+      LIBSQL_RUNTIME_TOKEN_TTL_SECONDS: ${LIBSQL_RUNTIME_TOKEN_TTL_SECONDS:-31536000}
+      LIBSQL_PROVISION_ASYNC: "false"
+      LIBSQL_NAMESPACE_IMPORTS: "false"
+      LIBSQL_IMPORT_RUNTIME: "false"
+      LIBSQL_CONVERSION_MODE: auto
+      TRAEFIK_CERT_RESOLVER: ${TRAEFIK_CERT_RESOLVER:-letsencrypt}
+      TRAEFIK_ENTRYPOINT: ${TRAEFIK_ENTRYPOINT:-https}
+      DOCKER_SOCKET_PATH: /var/run/docker.sock
+      IMPORT_STAGING_DIR: /app/data/tmp
+      SNAPSHOTS_ENABLED: "true"
+      SNAPSHOT_LIBSQL_ENABLED: "true"
+      SNAPSHOT_STORAGE_ROOT: /app/data/sqlite/snapshots
+      ANALYTICS_ENABLED: "true"
+      DATABASE_GATEWAY_ENABLED: "false"
+    volumes:
+      - ${LIBSQLITE_DATA_DIR:-/srv/libsqlite}/backend:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    expose:
+      - "5000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - coolify
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5000/api/v1/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://${PANEL_DOMAIN:?PANEL_DOMAIN is required}/api/v1
+    restart: unless-stopped
+    init: true
+    environment:
+      PORT: "5001"
+      INTERNAL_API_URL: http://backend:5000/api/v1
+      NEXT_PUBLIC_API_URL: https://${PANEL_DOMAIN:?PANEL_DOMAIN is required}/api/v1
+    expose:
+      - "5001"
+    networks:
+      - coolify
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5001/login >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  coolify:
+    external: true
+    name: ${COOLIFY_NETWORK:-coolify}

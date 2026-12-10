@@ -1,0 +1,28 @@
+# Optional override: DNS-01 certificates for public database hostnames.
+#
+# Use only with the bundled Traefik:
+#   docker compose -f docker-compose.standalone.yml \
+#     -f docker-compose.standalone.wildcard.yml \
+#     --profile bundled-traefik up -d
+#
+# The Cloudflare token needs Zone:DNS:Edit for the database zone.
+# For another lego provider, change TRAEFIK_DNS_PROVIDER and add its
+# provider-specific environment variables to the traefik service.
+services:
+  traefik:
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=${LIBSQLITE_NETWORK:-libsqlite}
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-admin@example.com}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge=true
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider=${TRAEFIK_DNS_PROVIDER:-cloudflare}
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=${TRAEFIK_DNS_RESOLVERS:-1.1.1.1:53,8.8.8.8:53}
+      - --ping=true
+    environment:
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:-}

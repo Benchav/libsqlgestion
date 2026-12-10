@@ -60,6 +60,8 @@ Use `deploy/.env.coolify.example` as the reference.
 `MASTER_KEY`:
 - If empty, the backend creates `/app/data/master.key`.
 - Back up that file. Do not change it between deployments.
+- If you set `MASTER_KEY` in Coolify instead, back up that value separately;
+  the backend will not create the file when the environment variable is set.
 
 ## 4. Assign the panel domain
 

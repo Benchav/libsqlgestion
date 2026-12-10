@@ -138,14 +138,13 @@ def run_to_log(
             )
     except subprocess.TimeoutExpired as error:
         detail = ""
-        for stream in (error.stdout, error.stderr):
-            if stream:
-                if isinstance(stream, bytes):
-                    stream = stream.decode("utf-8", errors="replace")
-                detail += stream
+        try:
+            detail = log_path.read_text(encoding="utf-8", errors="replace")[-4000:]
+        except OSError:
+            pass
         raise CommandError(
             f"command timed out after {timeout}s: {' '.join(args)}"
-            + (f"\n{detail[-4000:]}" if detail else "")
+            + (f"\n{detail}" if detail.strip() else "")
         ) from error
     if result.returncode != 0:
         detail = ""

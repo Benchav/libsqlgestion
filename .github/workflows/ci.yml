@@ -140,14 +140,30 @@ jobs:
             docker logs libsqlite-export-worker-ci || true
             exit 1
           fi
+          set +e
           python3 backend/export-worker/smoke_test.py \
             --url http://127.0.0.1:18099 \
             --token 0123456789abcdef0123456789abcdef \
             --db "$CI_ROOT/input.db" \
-            --timeout 420
+            --timeout 420 >"$CI_ROOT/smoke.log" 2>&1
+          smoke_status=$?
+          set -e
+          if [ "$smoke_status" -ne 0 ]; then
+            cat "$CI_ROOT/smoke.log"
+            docker logs libsqlite-export-worker-ci >"$CI_ROOT/worker.log" 2>&1 || true
+            summary="SMOKE: $(tail -n 10 "$CI_ROOT/smoke.log" | tr '\n' ' ') || WORKER: $(tail -n 40 "$CI_ROOT/worker.log" | tr '\n' ' ')"
+            summary="${summary//'%'/'%25'}"
+            summary="${summary//$'\r'/'%0D'}"
+            summary="${summary//$'\n'/'%0A'}"
+            echo "::error title=Export worker smoke test::${summary:0:12000}"
+            exit "$smoke_status"
+          fi
+          cat "$CI_ROOT/smoke.log"
       - name: Worker logs on failure
         if: failure()
-        run: docker logs libsqlite-export-worker-ci || true
+        run: |
+          cat .ci-export-worker/smoke.log 2>/dev/null || true
+          docker logs libsqlite-export-worker-ci 2>&1 | tail -n 200 || true
       - name: Stop smoke-test worker
         if: always()
         run: docker rm -f libsqlite-export-worker-ci || true

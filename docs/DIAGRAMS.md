@@ -14,14 +14,22 @@ The feature is intentionally designed for production safety:
 
 Use either entry point:
 
-- Database detail → **Diagrams**
-- Studio top bar → **Diagrams**
+- **Studio → Diagrams tab** in the left sidebar, next to Tables and Views. The canvas opens in the main Studio area.
+- Database detail → **Diagrams** for the dedicated full-screen workspace.
 
-The route is:
+The standalone route is:
 
 ```text
 /databases/:id/diagrams
 ```
+
+Deep links to the embedded Studio view use:
+
+```text
+/databases/:id/studio?tab=diagram&diagram=<diagramId>
+```
+
+In the embedded view, **Details** opens the inspector as a drawer and **Full screen** opens the dedicated route with the active diagram selected. Both views share the same local diagrams and layouts.
 
 ## What it shows
 

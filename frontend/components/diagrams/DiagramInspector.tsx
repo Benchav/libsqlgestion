@@ -126,11 +126,9 @@ export function DiagramInspector({
           <Network size={13} />
           <span>Inspector</span>
         </div>
-        {(table || relationship) && (
-          <button type="button" onClick={onClose} className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" aria-label="Close inspector">
-            <X size={14} />
-          </button>
-        )}
+        <button type="button" onClick={onClose} className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" aria-label="Close inspector">
+          <X size={14} />
+        </button>
       </div>
 
       <div className="diagram-scrollbar min-h-0 flex-1 overflow-y-auto p-4">

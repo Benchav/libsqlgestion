@@ -6,8 +6,10 @@ import {
   Check,
   ChevronDown,
   Download,
+  ExternalLink,
   ListTree,
   Maximize2,
+  PanelRightOpen,
   Plus,
   RefreshCw,
   Search,
@@ -21,6 +23,7 @@ import type {
 } from '../../lib/diagram-types';
 
 type DiagramToolbarProps = {
+  variant?: 'full' | 'embedded';
   diagrams: LocalDiagram[];
   activeDiagram: LocalDiagram;
   saveState: 'saved' | 'saving' | 'error';
@@ -38,6 +41,9 @@ type DiagramToolbarProps = {
   onRefreshSchema: () => void;
   onOptionChange: (patch: Partial<DiagramOptions>) => void;
   onExport: () => void;
+  onOpenFullScreen?: () => void;
+  onToggleInspector?: () => void;
+  inspectorOpen?: boolean;
 };
 
 const selectClassName = 'h-8 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2 text-xs text-zinc-300 outline-none transition-colors hover:border-zinc-700 focus:border-zinc-600';
@@ -45,6 +51,7 @@ const selectClassName = 'h-8 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2
 const buttonClassName = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50';
 
 export function DiagramToolbar({
+  variant = 'full',
   diagrams,
   activeDiagram,
   saveState,
@@ -62,6 +69,9 @@ export function DiagramToolbar({
   onRefreshSchema,
   onOptionChange,
   onExport,
+  onOpenFullScreen,
+  onToggleInspector,
+  inspectorOpen,
 }: DiagramToolbarProps) {
   const [searchFocused, setSearchFocused] = useState(false);
   const searchTerm = search.trim().toLowerCase();
@@ -90,31 +100,35 @@ export function DiagramToolbar({
 
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/80 bg-[#09090b] px-4 py-2.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="relative">
-          <select
-            value={activeDiagram.id}
-            onChange={(event) => onSelectDiagram(event.target.value)}
-            className={`${selectClassName} max-w-[230px] min-w-[150px] appearance-none pr-7 font-medium text-zinc-100`}
-            aria-label="Select diagram"
-          >
-            {diagrams.map((diagram) => (
-              <option key={diagram.id} value={diagram.id}>{diagram.name}</option>
-            ))}
-          </select>
-          <ChevronDown size={12} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500" />
-        </div>
-        <button type="button" onClick={onCreateDiagram} className={buttonClassName} title="Create diagram">
-          <Plus size={13} />
-          <span className="hidden lg:inline">New</span>
-        </button>
-        <button type="button" onClick={onManageDiagrams} className={buttonClassName} title="Manage diagrams">
-          <ListTree size={13} />
-          <span className="hidden lg:inline">Manage</span>
-        </button>
-      </div>
+      {variant === 'full' && (
+        <>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="relative">
+              <select
+                value={activeDiagram.id}
+                onChange={(event) => onSelectDiagram(event.target.value)}
+                className={`${selectClassName} max-w-[230px] min-w-[150px] appearance-none pr-7 font-medium text-zinc-100`}
+                aria-label="Select diagram"
+              >
+                {diagrams.map((diagram) => (
+                  <option key={diagram.id} value={diagram.id}>{diagram.name}</option>
+                ))}
+              </select>
+              <ChevronDown size={12} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500" />
+            </div>
+            <button type="button" onClick={onCreateDiagram} className={buttonClassName} title="Create diagram">
+              <Plus size={13} />
+              <span className="hidden lg:inline">New</span>
+            </button>
+            <button type="button" onClick={onManageDiagrams} className={buttonClassName} title="Manage diagrams">
+              <ListTree size={13} />
+              <span className="hidden lg:inline">Manage</span>
+            </button>
+          </div>
 
-      <div className="h-5 w-px bg-zinc-800" />
+          <div className="h-5 w-px bg-zinc-800" />
+        </>
+      )}
 
       <div className="relative min-w-[150px] flex-1 sm:max-w-[250px]">
         <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" />
@@ -244,6 +258,25 @@ export function DiagramToolbar({
         <Download size={13} />
         <span className="hidden lg:inline">Export</span>
       </button>
+
+      {variant === 'embedded' && onToggleInspector && (
+        <button
+          type="button"
+          onClick={onToggleInspector}
+          className={`${buttonClassName} ${inspectorOpen ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : ''}`}
+          title={inspectorOpen ? 'Hide inspector' : 'Show inspector'}
+        >
+          <PanelRightOpen size={13} />
+          <span className="hidden lg:inline">Details</span>
+        </button>
+      )}
+
+      {variant === 'embedded' && onOpenFullScreen && (
+        <button type="button" onClick={onOpenFullScreen} className={buttonClassName} title="Open full-screen diagram">
+          <ExternalLink size={13} />
+          <span className="hidden lg:inline">Full screen</span>
+        </button>
+      )}
 
       <div className="ml-auto flex items-center gap-1.5 text-[11px] text-zinc-500" aria-live="polite">
         {saveState === 'saving' && (

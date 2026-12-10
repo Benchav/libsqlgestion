@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 import { apiRequest } from '../../../../lib/api';
 import { AppShell } from '../../../../components/AppShell';
@@ -8,7 +9,25 @@ import { TableSidebar } from '../../../../components/studio/TableSidebar';
 import { DataGrid } from '../../../../components/studio/DataGrid';
 import { ContextMenu, type ContextMenuItem } from '../../../../components/studio/ContextMenu';
 import { SqlRunner } from '../../../../components/studio/SqlRunner';
+import { normalizeSchema } from '../../../../lib/diagram-normalize';
+import type { DiagramSchema } from '../../../../lib/diagram-types';
+import { useDiagramSession } from '../../../../components/diagrams/useDiagramSession';
 import { ChevronRight, X, AlertTriangle, Pencil, Plus, Trash2, Edit3, Settings2, Network } from 'lucide-react';
+
+const StudioDiagramPanel = dynamic(
+  () => import('../../../../components/diagrams/StudioDiagramPanel').then((module) => module.StudioDiagramPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full items-center justify-center bg-[#0a0a0a]">
+        <div className="flex flex-col items-center gap-3 text-zinc-500">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-700 border-t-emerald-400" />
+          <span className="text-xs">Loading diagram workspace…</span>
+        </div>
+      </div>
+    ),
+  },
+);
 
 type ColumnMeta = { cid: number; name: string; type: string; notnull: number; pk: number };
 type TableSchema = { table: string; kind: 'table' | 'view'; rowCount: number | null; columns: ColumnMeta[]; foreignKeys: unknown[] };
@@ -72,7 +91,9 @@ export default function StudioPage() {
   const tablesRef = useRef<TableSchema[]>([]);
   const [activeKind, setActiveKind] = useState<'table' | 'view'>('table');
   const [activeTable, setActiveTable] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'data' | 'sql'>('data');
+  const [activeTab, setActiveTab] = useState<'data' | 'sql' | 'diagram'>('data');
+  const [diagramSchema, setDiagramSchema] = useState<DiagramSchema | null>(null);
+  const [diagramSchemaError, setDiagramSchemaError] = useState('');
 
   // Data grid state
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
@@ -124,6 +145,27 @@ export default function StudioPage() {
   const [selectedColumn, setSelectedColumn] = useState('');
   const [contextMenu, setContextMenu] = useState<MenuState>({ open: false, x: 0, y: 0, target: null });
 
+  const diagramSession = useDiagramSession({ databaseId: dbId, schema: diagramSchema });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'diagram' || params.has('diagram')) setActiveTab('diagram');
+  }, []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (activeTab === 'diagram') {
+      url.searchParams.set('tab', 'diagram');
+      const diagramId = diagramSession.activeDiagram?.id;
+      if (diagramId) url.searchParams.set('diagram', diagramId);
+      else url.searchParams.delete('diagram');
+    } else {
+      url.searchParams.delete('tab');
+      url.searchParams.delete('diagram');
+    }
+    window.history.replaceState(null, '', url);
+  }, [activeTab, diagramSession.activeDiagram?.id]);
+
   const visibleSchemas = tables.filter((schema) => schema.kind === activeKind);
   const currentTableSchema = tables.find((schema) => schema.table === activeTable);
 
@@ -138,6 +180,7 @@ export default function StudioPage() {
   // Load schema
   const loadSchema = useCallback(async (force = false) => {
     setSchemaLoading(true);
+    setDiagramSchemaError('');
     try {
       const result = await apiRequest<{ tables: TableSchema[]; views: TableSchema[] }>(
         `/databases/${dbId}/schema?counts=0${force ? '&refresh=1' : ''}`,
@@ -145,6 +188,7 @@ export default function StudioPage() {
       const combined = [...(result.tables || []), ...(result.views || [])];
       tablesRef.current = combined;
       setTables(combined);
+      setDiagramSchema(normalizeSchema({ tables: result.tables || [], views: result.views || [] }));
       if (force) {
         rowCountCache.current.clear();
         setRowCounts({});
@@ -158,6 +202,7 @@ export default function StudioPage() {
       });
     } catch (err: any) {
       setError(err.message);
+      setDiagramSchemaError(err.message || 'Could not load the database schema.');
     } finally {
       setSchemaLoading(false);
     }
@@ -240,8 +285,8 @@ export default function StudioPage() {
   }, [dbId, activeTable, page, sortColumn, sortDir]);
 
   useEffect(() => {
-    loadTableData();
-  }, [loadTableData]);
+    if (activeTab === 'data') loadTableData();
+  }, [activeTab, loadTableData]);
 
   function handleSelectTable(table: string) {
     setActiveTable(table);
@@ -788,9 +833,13 @@ export default function StudioPage() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => router.push(`/databases/${dbId}/diagrams`)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#0f0f0f] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800"
-              title="Open database diagrams"
+              onClick={() => setActiveTab('diagram')}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === 'diagram'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                  : 'border-zinc-800 bg-[#0f0f0f] text-zinc-300 hover:bg-zinc-800'
+              }`}
+              title="Open database diagrams in Studio"
             >
               <Network size={13} /> Diagrams
             </button>
@@ -812,15 +861,37 @@ export default function StudioPage() {
             activeTable={activeTable}
             activeKind={activeKind}
             activeTab={activeTab}
+            diagrams={diagramSession.diagrams}
+            activeDiagramId={diagramSession.activeDiagram?.id}
             onSelectTable={handleSelectTable}
             onSelectKind={handleSelectKind}
             onSelectTab={setActiveTab}
+            onSelectDiagram={diagramSession.setActiveDiagram}
+            onCreateDiagram={diagramSession.openCreateDialog}
+            onManageDiagrams={diagramSession.openManageDialog}
             onRefresh={() => loadSchema(true)}
             onTableMenu={(table, event) => openContextMenu(event.clientX, event.clientY, { type: 'table', table })}
             loading={schemaLoading}
+            diagramReady={diagramSession.hydrated}
+            canCreateDiagram={Boolean(diagramSchema) && !diagramSchemaError}
           />
 
           <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#0a0a0a] overflow-hidden">
+            {activeTab === 'diagram' && (
+              <div className="min-h-0 flex-1">
+                <StudioDiagramPanel
+                  databaseId={dbId}
+                  databaseName={database?.name || 'Database'}
+                  databaseType={database?.type}
+                  schema={diagramSchema}
+                  schemaLoading={schemaLoading}
+                  schemaError={diagramSchemaError}
+                  session={diagramSession}
+                  onRefreshSchema={() => loadSchema(true)}
+                />
+              </div>
+            )}
+
             {activeTab === 'data' && activeTable && currentTableSchema && (
               <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#09090b] px-4 py-3 flex-shrink-0">
                 <div>

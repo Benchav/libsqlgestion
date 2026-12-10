@@ -11,6 +11,17 @@
   background: #0a0a0a;
 }
 
+.diagram-fullscreen-shell:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  background: #0a0a0a;
+}
+
+.diagram-fullscreen-shell:fullscreen .diagram-canvas {
+  border: 0;
+  border-radius: 0;
+}
+
 .diagram-canvas .react-flow {
   background: #0a0a0a;
 }

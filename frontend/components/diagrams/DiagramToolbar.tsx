@@ -15,6 +15,7 @@ import {
   Search,
   Table2,
   WandSparkles,
+  X,
 } from 'lucide-react';
 import type {
   DiagramOptions,
@@ -42,6 +43,7 @@ type DiagramToolbarProps = {
   onOptionChange: (patch: Partial<DiagramOptions>) => void;
   onExport: () => void;
   onOpenFullScreen?: () => void;
+  fullscreen?: boolean;
   onToggleInspector?: () => void;
   inspectorOpen?: boolean;
 };
@@ -70,6 +72,7 @@ export function DiagramToolbar({
   onOptionChange,
   onExport,
   onOpenFullScreen,
+  fullscreen = false,
   onToggleInspector,
   inspectorOpen,
 }: DiagramToolbarProps) {
@@ -272,9 +275,19 @@ export function DiagramToolbar({
       )}
 
       {variant === 'embedded' && onOpenFullScreen && (
-        <button type="button" onClick={onOpenFullScreen} className={buttonClassName} title="Open full-screen diagram">
-          <ExternalLink size={13} />
-          <span className="hidden lg:inline">Full screen</span>
+        <button
+          type="button"
+          onClick={onOpenFullScreen}
+          className={`${buttonClassName} ${
+            fullscreen
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+              : ''
+          }`}
+          title={fullscreen ? 'Exit full screen (Esc)' : 'Open full-screen diagram'}
+          aria-label={fullscreen ? 'Exit full screen' : 'Open full-screen diagram'}
+        >
+          {fullscreen ? <X size={14} /> : <ExternalLink size={13} />}
+          <span className="hidden lg:inline">{fullscreen ? 'Exit' : 'Full screen'}</span>
         </button>
       )}
 

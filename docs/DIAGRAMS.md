@@ -29,7 +29,7 @@ Deep links to the embedded Studio view use:
 /databases/:id/studio?tab=diagram&diagram=<diagramId>
 ```
 
-In the embedded view, **Details** opens the inspector as a drawer and **Full screen** opens the dedicated route with the active diagram selected. Both views share the same local diagrams and layouts.
+In the embedded view, **Details** opens the inspector as a drawer. **Full screen** expands the same diagram workspace to the entire viewport and requests native browser fullscreen when available. Use the **X / Exit** button or `Esc` to return to Studio. Both the embedded and dedicated views share the same local diagrams and layouts.
 
 ## What it shows
 

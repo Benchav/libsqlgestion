@@ -24,6 +24,7 @@ dist/
 backend/dist/
 .next/
 frontend/.next/
+.ci-export-worker/
 *.tsbuildinfo
 
 # Logs and temporary files

@@ -94,3 +94,60 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build isolated worker image
         run: docker build --tag libsqlite-export-worker:ci backend/export-worker
+      - name: End-to-end PostgreSQL conversion smoke test
+        run: |
+          set -euo pipefail
+          CI_ROOT="$PWD/.ci-export-worker"
+          rm -rf "$CI_ROOT"
+          mkdir -p "$CI_ROOT"
+          python3 - <<'PY'
+          import sqlite3
+          db = sqlite3.connect('.ci-export-worker/input.db')
+          db.executescript("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE items (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL UNIQUE,
+              parent_id INTEGER REFERENCES items(id)
+            );
+            INSERT INTO items(name, parent_id) VALUES ('one', NULL), ('two', 1), ('three', 2);
+            CREATE VIEW item_view AS SELECT name FROM items;
+            CREATE TRIGGER item_trigger AFTER INSERT ON items BEGIN SELECT 1; END;
+            PRAGMA user_version = 7;
+          """)
+          db.commit()
+          db.close()
+          PY
+          docker rm -f libsqlite-export-worker-ci >/dev/null 2>&1 || true
+          docker run -d --name libsqlite-export-worker-ci \
+            --read-only \
+            --tmpfs /tmp:rw,size=1g,mode=1777 \
+            --tmpfs /run/postgresql:rw,size=16m,mode=1777 \
+            -p 127.0.0.1:18099:8099 \
+            -e EXPORT_WORKER_TOKEN=0123456789abcdef0123456789abcdef \
+            -e EXPORT_WORKER_ROOT=/exports \
+            -v "$CI_ROOT:/exports" \
+            libsqlite-export-worker:ci
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18099/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker logs libsqlite-export-worker-ci || true
+            exit 1
+          fi
+          python3 backend/export-worker/smoke_test.py \
+            --url http://127.0.0.1:18099 \
+            --token 0123456789abcdef0123456789abcdef \
+            --db "$CI_ROOT/input.db" \
+            --timeout 420
+      - name: Worker logs on failure
+        if: failure()
+        run: docker logs libsqlite-export-worker-ci || true
+      - name: Stop smoke-test worker
+        if: always()
+        run: docker rm -f libsqlite-export-worker-ci || true

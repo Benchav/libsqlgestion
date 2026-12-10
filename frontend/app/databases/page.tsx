@@ -135,7 +135,7 @@ export default function DatabasesPage() {
                 <th className="py-3 px-4 font-normal">Type</th>
                 <th className="py-3 px-4 font-normal">Status</th>
                 <th className="py-3 px-4 font-normal">Created</th>
-                <th className="py-3 px-4 font-normal w-24"></th>
+                <th className="py-3 px-4 font-normal w-32"></th>
               </tr>
             </thead>
             <tbody>
@@ -185,16 +185,18 @@ export default function DatabasesPage() {
                     <td className="py-3 px-4 text-zinc-500 text-xs">
                       {new Date(db.createdAt).toLocaleDateString()}
                     </td>
-                    <td className="py-3 px-4 flex justify-end gap-2 opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          router.push(`/databases/${db.id}/studio`);
-                        }}
-                        className="flex items-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded text-xs font-medium border border-zinc-700 transition-colors"
-                      >
-                        <Table2 size={14} /> Edit Data
-                      </button>
+                    <td className="py-3 px-4">
+                      <div className="flex justify-end">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            router.push(`/databases/${db.id}/studio`);
+                          }}
+                          className="flex items-center gap-2 whitespace-nowrap bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded text-xs font-medium border border-zinc-700 transition-colors"
+                        >
+                          <Table2 size={14} /> Edit Data
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

@@ -9,17 +9,44 @@
 
 ## Setup
 
+This repository uses npm workspaces. Install once from the repository root:
+
 ```bash
-cd backend
-npm install
+npm ci
 npm run build
 ```
 
+Do not run `npm ci` inside `backend/` or `frontend/`; it can leave the other
+workspace without dependencies. Node.js 20 LTS is what CI uses.
+
+## Verification
+
+From the repository root:
+
+```bash
+npm test
+npm run build
+```
+
+`npm test` runs the backend tests, frontend production build, runtime/WAL smoke
+tests and URL/gateway checks. Both commands run a preflight that verifies the
+workspace install, native `sqlite3`/`argon2` modules and that no local Next
+dev/start process is holding `frontend/.next`.
+
 ## Main scripts
+
+From `backend/`:
 
 - `npm run dev` - development server
 - `npm run build` - TypeScript build
 - `npm run start` - start compiled app
+
+From the repository root:
+
+- `npm --prefix backend run dev` - backend development server
+- `npm --prefix frontend run dev` - frontend development server
+- `npm test` - full quality gate
+- `npm run build` - backend and frontend production build
 
 ## Code organization
 

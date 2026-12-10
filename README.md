@@ -67,21 +67,40 @@ the external `coolify` network and Coolify's Traefik proxy.
 
 ### Option B: Local Development
 
+This repository uses npm workspaces. Install once from the repository root, not
+inside `backend/` or `frontend/`:
+
 ```bash
-# 1. Install backend dependencies and configure env
-cd backend
-npm install
-cp .env.example .env
+# 1. Install all workspace dependencies and configure the backend
+npm ci
+cp backend/.env.example backend/.env
 
-# 2. Build and start the backend service
+# 2. Build and start the backend
 npm run build
-npm run start
+npm --prefix backend run start
 
-# 3. In a new terminal, start the Next.js frontend
-cd ../frontend
-npm install
-npm run dev
+# 3. In a new terminal from the repository root, start the frontend
+npm --prefix frontend run dev
 ```
+
+### Local verification
+
+Run these from the repository root:
+
+```bash
+npm ci
+npm test
+npm run build
+```
+
+`npm test` validates the backend tests, frontend production build, runtime/WAL
+smoke tests and public/local URL gateway. `npm run build` validates both
+production builds. The preflight checks the workspace install, native
+`sqlite3`/`argon2` modules and rejects a local Next dev/start process that could
+lock `frontend/.next` on Windows.
+
+Node.js 20 LTS is what CI uses. Newer supported versions may work, but if a
+native module fails, switch to Node 20 and run `npm ci` again.
 
 ### Deploy on a new server
 

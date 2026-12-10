@@ -47,6 +47,30 @@ jobs:
       - run: npm run build
         working-directory: frontend
 
+  quality-gate:
+    name: Root npm test and build
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:5000/api/v1
+      INTERNAL_API_URL: http://backend:5000/api/v1
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Verify the exact commands used locally
+        run: |
+          node --check scripts/preflight.mjs
+          node --check scripts/npm-command.mjs
+          node --check scripts/run-all-tests.mjs
+          node --check scripts/build-all.mjs
+          npm run build
+          npm test
+
   deploy-config:
     name: Deployment config and scripts
     runs-on: ubuntu-latest

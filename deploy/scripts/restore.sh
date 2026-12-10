@@ -66,6 +66,12 @@ if [[ $ASSUME_YES -ne 1 ]]; then
   [[ "$answer" =~ ^[Yy]$ ]] || die "Cancelled."
 fi
 
+# Validate the current compose/source before stopping anything. The archive
+# can replace install.env, but the source tree must exist on this server.
+if [[ -f "${LIBSQLITE_DATA_DIR}/install.env" && -f "${LIBSQLITE_DATA_DIR}/.env" ]]; then
+  load_compose
+fi
+
 BACKEND_ID="$(find_backend_container 2>/dev/null || true)"
 STOPPED=()
 if [[ -n "$BACKEND_ID" ]]; then

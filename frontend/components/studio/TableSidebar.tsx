@@ -112,7 +112,13 @@ export function TableSidebar({
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={14} />
             <input
               type="text"
-              placeholder={isDiagramTab ? 'Search diagrams' : 'Search tables'}
+              placeholder={
+                isDiagramTab
+                  ? 'Search diagrams'
+                  : activeKind === 'view'
+                    ? 'Search views'
+                    : 'Search tables'
+              }
               value={searchValue}
               onChange={(event) => setSearchValue(event.target.value)}
               className="w-full bg-[#18181b] border border-zinc-800 rounded-lg pl-9 pr-3 py-1.5 text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600 transition-colors"
@@ -121,7 +127,7 @@ export function TableSidebar({
           <div className="text-[11px] text-zinc-600 mt-2 font-medium">
             {isDiagramTab
               ? `${visibleDiagrams.length} diagram${visibleDiagrams.length === 1 ? '' : 's'}`
-              : `${visibleTables.length} table${visibleTables.length === 1 ? '' : 's'}`}
+              : `${visibleTables.length} ${activeKind === 'view' ? 'view' : 'table'}${visibleTables.length === 1 ? '' : 's'}`}
           </div>
         </div>
 
@@ -278,8 +284,17 @@ export function TableSidebar({
                 ))}
               </div>
             ) : visibleTables.length === 0 ? (
-              <div className="px-3 py-2 text-zinc-500 text-xs text-center animate-fadeIn">
-                No {activeKind === 'table' ? 'tables' : 'views'} found
+              <div className="px-3 py-5 text-center animate-fadeIn">
+                <div className="text-xs text-zinc-500">
+                  No {activeKind === 'table' ? 'tables' : 'views'} found
+                </div>
+                {activeKind === 'view' && (
+                  <div className="mt-2 text-[11px] leading-5 text-zinc-600">
+                    Views are read-only SQL queries stored in the database. Create one with
+                    <span className="font-mono text-zinc-500"> CREATE VIEW </span>
+                    in the SQL console, then refresh the schema.
+                  </div>
+                )}
               </div>
             ) : null}
 

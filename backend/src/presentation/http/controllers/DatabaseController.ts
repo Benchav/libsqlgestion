@@ -6,6 +6,9 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import { createGunzip } from 'zlib';
 import { DatabaseService } from '../../../application/databases/DatabaseService';
+import { AnalyticsService, DatabaseIoSummary } from '../../../application/analytics/AnalyticsService';
+import { resolveDatabaseStorage } from '../../../application/databases/database-storage';
+import { userHasPermission } from '../../../application/auth/authorization';
 import { ensurePermission, ensureDatabaseAccess, ensureProjectAccess } from '../guards';
 import { parseAndValidate, createDatabaseSchema, importSqliteSchema, updateDatabaseSchema, updateDatabaseProtectionSchema, backupDatabaseSchema, pageQuerySchema, convertToRuntimeSchema, storageModeSchema } from '../../../types/validations';
 import { ValidationError } from '../../../types/validations';
@@ -45,6 +48,7 @@ function formatHranaValue(val: any) {
 
 export default async function databaseRoutes(app: FastifyInstance) {
   const databaseService = new DatabaseService();
+  const analyticsService = new AnalyticsService();
 
   app.get('/databases', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
     if (!(await ensurePermission(request, reply, 'databases.read'))) return;
@@ -223,6 +227,40 @@ export default async function databaseRoutes(app: FastifyInstance) {
     const database = await databaseService.getDatabase(id);
     if (!database) return reply.status(404).send({ error: 'database not found' });
     return reply.send({ database: presentDatabase(database) });
+  });
+
+  app.get('/databases/:id/usage', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
+    const { id } = request.params as any;
+    const access = await ensureDatabaseAccess(request, reply, id);
+    if (!access) return;
+
+    let storage = { bytes: 0, available: false, checkedAt: new Date().toISOString() };
+    try {
+      storage = await resolveDatabaseStorage(access);
+    } catch (error: any) {
+      app.log.warn({ err: error }, 'failed to resolve database storage usage');
+    }
+
+    let io: DatabaseIoSummary | null = null;
+    let ioDenied = false;
+    try {
+      const user = (request as any).user;
+      const canReadAnalytics = user?.sub
+        ? await userHasPermission(user.sub, 'analytics.read')
+        : false;
+      if (canReadAnalytics) {
+        io = await analyticsService.getDatabaseIoSummary(id, 7);
+      } else {
+        ioDenied = true;
+      }
+    } catch (error: any) {
+      app.log.warn({ err: error }, 'failed to resolve database io usage');
+      io = null;
+    }
+
+    reply.header('Cache-Control', 'no-store');
+    return reply.send({ storage, io, ioDenied });
   });
 
   app.post('/databases/:id/health-check', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {

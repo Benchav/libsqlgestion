@@ -228,6 +228,39 @@ Returns a single database record. The response includes `blockReads`,
 `blockWrites` and `deleteProtection` (all `false` by default). The encrypted
 credential is never included.
 
+### `GET /databases/:id/usage`
+
+Returns the live on-disk size of the database, including its `-wal` and `-shm`
+sidecars. Requires `databases.read` and project access.
+
+```json
+{
+  "storage": {
+    "bytes": 123456,
+    "available": true,
+    "checkedAt": "2026-12-09T12:00:00.000Z"
+  },
+  "io": {
+    "windowDays": 7,
+    "from": "2026-12-02T12:00:00.000Z",
+    "to": "2026-12-09T12:00:00.000Z",
+    "queries": 42,
+    "readQueries": 40,
+    "writeQueries": 2,
+    "readWriteRatio": 20
+  },
+  "ioDenied": false
+}
+```
+
+- `storage.available` is `false` when no local file can be found, for example
+  for an external remote database. `bytes` is then `0`, not a misleading empty
+  database.
+- `io` is `null` when the caller lacks `analytics.read` (`ioDenied: true`) or
+  when the metrics query fails temporarily.
+- Read/write counts only include queries captured by the panel or the policy
+  gateway. Direct clients that bypass the gateway are not counted.
+
 ### `PATCH /databases/:id/protection`
 
 Updates one or more data-plane protection flags. Requires `databases.write` and

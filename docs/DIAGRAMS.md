@@ -14,14 +14,22 @@ The feature is intentionally designed for production safety:
 
 Use either entry point:
 
-- Database detail → **Diagrams**
-- Studio top bar → **Diagrams**
+- **Studio → Diagrams tab** in the left sidebar, next to Tables and Views. The canvas opens in the main Studio area.
+- Database detail → **Diagrams** for the dedicated full-screen workspace.
 
-The route is:
+The standalone route is:
 
 ```text
 /databases/:id/diagrams
 ```
+
+Deep links to the embedded Studio view use:
+
+```text
+/databases/:id/studio?tab=diagram&diagram=<diagramId>
+```
+
+In the embedded view, **Details** opens the inspector as a drawer and **Full screen** opens the dedicated route with the active diagram selected. Both views share the same local diagrams and layouts.
 
 ## What it shows
 
@@ -60,10 +68,14 @@ The layout limit is 30 diagrams per database, 500 tables per diagram, and 512 KB
 - **Arrange** runs a Dagre auto-layout in the selected direction (`LR` or `TB`).
 - **Detail level** switches between standard, keys only, names only, and headers only.
 - **Notation** switches between crow's foot and SQL Server / SSMS markers.
-- Double-click a table to collapse or expand it.
-- Right-click a table for focus, related tables, collapse, Studio, and remove actions.
+- Use the mouse wheel to zoom toward the cursor. Drag to pan.
+- The zoom HUD shows the current percentage, slider, zoom in/out, fit, and 100% reset.
+- Keyboard shortcuts: `+` / `-` zoom, `0` or `F` fit, `1` returns to 100%.
+- Search jumps directly to a matching table and centers it at a readable zoom.
+- Double-click a table to zoom to it. Use the chevron in the table header to collapse or expand it.
+- Right-click a table for focus, zoom, fit relationships, related tables, collapse, Studio, and remove actions.
 - Select a table or relationship to inspect columns, keys, cardinality, and referential actions.
-- **Export** supports current-view PNG, full-diagram PNG, clipboard image, print/PDF, and layout JSON.
+- **Export** supports complete-diagram PNG at native resolution, current-view PNG, clipboard image, print/PDF, and layout JSON. The full diagram export includes every table and relationship, not only the visible area.
 
 ## Schema drift
 

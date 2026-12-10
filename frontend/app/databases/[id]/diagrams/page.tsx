@@ -4,8 +4,6 @@ import dynamic from 'next/dynamic';
 import { useParams } from 'next/navigation';
 import { AppShell } from '../../../../components/AppShell';
 import { Database, Network } from 'lucide-react';
-import '@xyflow/react/dist/style.css';
-import '../../../../components/diagrams/diagram.css';
 
 const DiagramWorkspace = dynamic(
   () => import('../../../../components/diagrams/DiagramWorkspace').then((module) => module.DiagramWorkspace),

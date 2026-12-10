@@ -3,7 +3,8 @@
 .diagram-canvas {
   position: relative;
   width: 100%;
-  height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   border: 1px solid rgba(39, 39, 42, 0.9);
   border-radius: 16px;
@@ -156,6 +157,28 @@
   color: #71717a;
   font-family: var(--font-mono);
   font-size: 9px;
+}
+
+.diagram-table-column-count {
+  display: inline-flex;
+  align-items: center;
+  color: #52525b;
+}
+
+.diagram-table-collapse {
+  display: inline-flex;
+  height: 22px;
+  width: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  color: #71717a;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.diagram-table-collapse:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #e4e4e7;
 }
 
 .diagram-table-warning {
@@ -320,32 +343,94 @@
   outline: none;
 }
 
-.diagram-canvas .react-flow__controls {
-  overflow: hidden;
+.diagram-zoom-hud {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
   border: 1px solid #27272a;
-  border-radius: 10px;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  border-radius: 12px;
+  background: rgba(15, 15, 15, 0.96);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
 }
 
-.diagram-canvas .react-flow__controls-button {
-  width: 28px;
-  height: 28px;
-  border-bottom: 1px solid #27272a;
-  background: #0f0f0f;
+.diagram-zoom-button {
+  display: inline-flex;
+  height: 30px;
+  width: 30px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
   color: #a1a1aa;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.diagram-canvas .react-flow__controls-button:hover {
-  background: #18181b;
+.diagram-zoom-button:hover {
+  background: #27272a;
   color: #f4f4f5;
 }
 
-.diagram-canvas .react-flow__controls-button:last-child {
-  border-bottom: 0;
+.diagram-zoom-value {
+  width: 39px;
+  color: #d4d4d8;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: center;
 }
 
-.diagram-canvas .react-flow__controls-button svg {
-  fill: currentColor;
+.diagram-zoom-slider {
+  width: 92px;
+  height: 4px;
+  cursor: pointer;
+  accent-color: #34d399;
+}
+
+.diagram-zoom-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: #27272a;
+}
+
+.diagram-zoom-reset {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: #a1a1aa;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.diagram-zoom-reset:hover {
+  background: #27272a;
+  color: #f4f4f5;
+}
+
+.diagram-zoom-hint {
+  position: absolute;
+  bottom: 60px;
+  left: 17px;
+  z-index: 5;
+  padding: 3px 7px;
+  border: 1px solid rgba(39, 39, 42, 0.8);
+  border-radius: 6px;
+  background: rgba(10, 10, 10, 0.78);
+  color: #71717a;
+  font-size: 10px;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.diagram-search-results {
+  max-height: 340px;
+  overflow-y: auto;
 }
 
 .diagram-canvas .react-flow__minimap {
@@ -377,8 +462,40 @@
 }
 
 .diagram-canvas--exporting .diagram-table-handle,
-.diagram-canvas--exporting .diagram-table-fallback-handle {
+.diagram-canvas--exporting .diagram-table-fallback-handle,
+.diagram-exporting .diagram-table-handle,
+.diagram-exporting .diagram-table-fallback-handle {
   opacity: 0 !important;
+}
+
+.diagram-canvas--exporting .diagram-table-collapse,
+.diagram-exporting .diagram-table-collapse {
+  display: none !important;
+}
+
+.diagram-exporting .diagram-edge-label {
+  display: none !important;
+}
+
+.diagram-exporting .react-flow__node.selected .diagram-table-node,
+.diagram-exporting .diagram-table-node.is-focused {
+  border-color: #27272a;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.34);
+}
+
+.diagram-exporting .diagram-edge-visible {
+  stroke: #52525b !important;
+}
+
+.diagram-exporting .diagram-edge-marker,
+.diagram-exporting .diagram-edge-marker line,
+.diagram-exporting .diagram-edge-marker path,
+.diagram-exporting .diagram-edge-marker circle {
+  stroke: #71717a !important;
+}
+
+.diagram-exporting .diagram-edge-marker circle {
+  fill: #0a0a0a !important;
 }
 
 .diagram-canvas--exporting .react-flow__node-table:focus-visible .diagram-table-node {

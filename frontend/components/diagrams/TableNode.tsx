@@ -2,7 +2,7 @@
 
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { AlertTriangle, KeyRound, Link2, Rows3 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, KeyRound, Link2, Rows3 } from 'lucide-react';
 import {
   columnHandleId,
   fallbackHandleId,
@@ -68,8 +68,23 @@ function TableNodeComponent({ data, selected }: NodeProps<TableFlowNode>) {
           </div>
         </div>
 
-        <div className="diagram-table-header-meta" title={collapsed ? 'Expand table' : 'Collapse table'}>
-          <Rows3 size={12} />
+        <div className="diagram-table-header-meta">
+          <span className="diagram-table-column-count" title={`${table.columns.length} columns`}>
+            <Rows3 size={11} />
+          </span>
+          <button
+            type="button"
+            className="diagram-table-collapse nodrag nopan"
+            onClick={(event) => {
+              event.stopPropagation();
+              data.onToggleCollapsed?.(table.name);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+            title={collapsed ? 'Expand table' : 'Collapse table'}
+            aria-label={collapsed ? `Expand ${table.name}` : `Collapse ${table.name}`}
+          >
+            {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+          </button>
         </div>
       </div>
 

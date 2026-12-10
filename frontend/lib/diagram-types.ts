@@ -116,6 +116,7 @@ export type TableNodeData = {
   sourceColumns: string[];
   targetColumns: string[];
   externalReferences: number;
+  onToggleCollapsed?: (tableName: string) => void;
 };
 
 export type TableFlowNode = Node<TableNodeData, 'table'>;

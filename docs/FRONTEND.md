@@ -16,8 +16,8 @@ The frontend lives in `frontend/` and is built with Next.js.
 - `/dashboard` system overview
 - `/projects` project management
 - `/databases` database management and import
-- `/databases/[id]/studio` data and SQL workspace
-- `/databases/[id]/diagrams` read-only schema diagrams (local layouts)
+- `/databases/[id]/studio` tables, views, diagrams and SQL workspace
+- `/databases/[id]/diagrams` dedicated read-only diagram workspace (local layouts)
 - `/audit` audit log
 - `/settings` environment and system notes
 

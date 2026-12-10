@@ -7,6 +7,7 @@
 - El rotate de token fue ajustado para recrear el contenedor con la nueva llave.
 - Se agregó `backendConnectionUrl` para distinguir uso interno y uso para backend/producción.
 
+
 ## Pendientes críticos
 
 1. Validar en el despliegue real que el backend nuevo esté corriendo y no quede una imagen vieja cacheada.

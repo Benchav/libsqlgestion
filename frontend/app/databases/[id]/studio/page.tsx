@@ -29,6 +29,20 @@ const StudioDiagramPanel = dynamic(
   },
 );
 
+type FullscreenCapableElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void>;
+};
+
+type FullscreenCapableDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void>;
+};
+
+function currentFullscreenElement() {
+  const fullscreenDocument = document as FullscreenCapableDocument;
+  return fullscreenDocument.fullscreenElement || fullscreenDocument.webkitFullscreenElement || null;
+}
+
 type ColumnMeta = { cid: number; name: string; type: string; notnull: number; pk: number };
 type TableSchema = { table: string; kind: 'table' | 'view'; rowCount: number | null; columns: ColumnMeta[]; foreignKeys: unknown[] };
 type DatabaseInfo = { id: string; name: string; type: string; status: string };
@@ -146,6 +160,101 @@ export default function StudioPage() {
   const [contextMenu, setContextMenu] = useState<MenuState>({ open: false, x: 0, y: 0, target: null });
 
   const diagramSession = useDiagramSession({ databaseId: dbId, schema: diagramSchema });
+  const [diagramFullscreen, setDiagramFullscreen] = useState(false);
+  const diagramFullscreenRef = useRef<HTMLDivElement>(null);
+
+  const enterDiagramFullscreen = useCallback(() => {
+    setDiagramFullscreen(true);
+    const element = diagramFullscreenRef.current as FullscreenCapableElement | null;
+    if (!element) return;
+
+    try {
+      const request = element.requestFullscreen
+        ? element.requestFullscreen.bind(element)
+        : element.webkitRequestFullscreen?.bind(element);
+      if (request) {
+        const result = request();
+        if (result && typeof result.catch === 'function') result.catch(() => undefined);
+      }
+    } catch {
+      // The fixed overlay remains as a fallback when native fullscreen is unavailable.
+    }
+  }, []);
+
+  const exitDiagramFullscreen = useCallback(() => {
+    setDiagramFullscreen(false);
+    const fullscreenDocument = document as FullscreenCapableDocument;
+
+    try {
+      const exit = fullscreenDocument.fullscreenElement
+        ? fullscreenDocument.exitFullscreen?.bind(fullscreenDocument)
+        : fullscreenDocument.webkitFullscreenElement
+          ? fullscreenDocument.webkitExitFullscreen?.bind(fullscreenDocument)
+          : undefined;
+
+      if (exit) {
+        const result = exit();
+        if (result && typeof result.catch === 'function') result.catch(() => undefined);
+      }
+    } catch {
+      // The overlay closes even if the browser refuses the native exit call.
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      if (!currentFullscreenElement()) setDiagramFullscreen(false);
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'diagram' && diagramFullscreen) exitDiagramFullscreen();
+  }, [activeTab, diagramFullscreen, exitDiagramFullscreen]);
+
+  useEffect(() => {
+    if (!diagramFullscreen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+
+      event.preventDefault();
+      exitDiagramFullscreen();
+    };
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [diagramFullscreen, exitDiagramFullscreen]);
+
+  useEffect(() => () => {
+    const element = diagramFullscreenRef.current;
+    if (!element) return;
+    if (currentFullscreenElement() === element) {
+      const fullscreenDocument = document as FullscreenCapableDocument;
+      const exit = fullscreenDocument.exitFullscreen?.bind(fullscreenDocument)
+        ?? fullscreenDocument.webkitExitFullscreen?.bind(fullscreenDocument);
+      if (exit) {
+        const result = exit();
+        if (result && typeof result.catch === 'function') result.catch(() => undefined);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -878,7 +987,14 @@ export default function StudioPage() {
 
           <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#0a0a0a] overflow-hidden">
             {activeTab === 'diagram' && (
-              <div className="min-h-0 flex-1">
+              <div
+                ref={diagramFullscreenRef}
+                className={
+                  diagramFullscreen
+                    ? 'diagram-fullscreen-shell fixed inset-0 z-[200] flex flex-col bg-[#0a0a0a]'
+                    : 'min-h-0 flex-1'
+                }
+              >
                 <StudioDiagramPanel
                   databaseId={dbId}
                   databaseName={database?.name || 'Database'}
@@ -887,6 +1003,9 @@ export default function StudioPage() {
                   schemaLoading={schemaLoading}
                   schemaError={diagramSchemaError}
                   session={diagramSession}
+                  fullscreen={diagramFullscreen}
+                  onEnterFullscreen={enterDiagramFullscreen}
+                  onExitFullscreen={exitDiagramFullscreen}
                   onRefreshSchema={() => loadSchema(true)}
                 />
               </div>

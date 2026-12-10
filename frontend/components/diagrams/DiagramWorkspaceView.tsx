@@ -53,7 +53,9 @@ type DiagramWorkspaceViewProps = {
   session: DiagramSession;
   variant: 'full' | 'embedded';
   onRefreshSchema: () => void;
-  onOpenFullScreen?: () => void;
+  fullscreen?: boolean;
+  onEnterFullscreen?: () => void;
+  onExitFullscreen?: () => void;
 };
 
 function RefreshPulse() {
@@ -75,7 +77,9 @@ export function DiagramWorkspaceView({
   session,
   variant,
   onRefreshSchema,
-  onOpenFullScreen,
+  fullscreen = false,
+  onEnterFullscreen,
+  onExitFullscreen,
 }: DiagramWorkspaceViewProps) {
   const router = useRouter();
   const canvasRef = useRef<DiagramCanvasHandle>(null);
@@ -357,7 +361,8 @@ export function DiagramWorkspaceView({
             onRefreshSchema={onRefreshSchema}
             onOptionChange={handleOptionChange}
             onExport={session.openExportDialog}
-            onOpenFullScreen={onOpenFullScreen}
+            fullscreen={fullscreen}
+            onOpenFullScreen={fullscreen ? onExitFullscreen : onEnterFullscreen}
             onToggleInspector={() => setInspectorOpen((current) => !current)}
             inspectorOpen={inspectorOpen}
           />

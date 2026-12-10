@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from 'next/navigation';
 import type { DiagramSchema } from '../../lib/diagram-types';
 import { DiagramWorkspaceView } from './DiagramWorkspaceView';
 import type { DiagramSession } from './useDiagramSession';
@@ -13,6 +12,9 @@ type StudioDiagramPanelProps = {
   schemaLoading: boolean;
   schemaError: string;
   session: DiagramSession;
+  fullscreen: boolean;
+  onEnterFullscreen: () => void;
+  onExitFullscreen: () => void;
   onRefreshSchema: () => void;
 };
 
@@ -24,10 +26,11 @@ export function StudioDiagramPanel({
   schemaLoading,
   schemaError,
   session,
+  fullscreen,
+  onEnterFullscreen,
+  onExitFullscreen,
   onRefreshSchema,
 }: StudioDiagramPanelProps) {
-  const router = useRouter();
-
   return (
     <DiagramWorkspaceView
       databaseId={databaseId}
@@ -38,15 +41,10 @@ export function StudioDiagramPanel({
       schemaError={schemaError}
       session={session}
       variant="embedded"
+      fullscreen={fullscreen}
+      onEnterFullscreen={onEnterFullscreen}
+      onExitFullscreen={onExitFullscreen}
       onRefreshSchema={onRefreshSchema}
-      onOpenFullScreen={() => {
-        if (!session.saveNow()) {
-          session.showNotice('Could not save the diagram before opening full screen.', 'error');
-          return;
-        }
-        const diagramId = session.activeDiagram?.id;
-        router.push(`/databases/${databaseId}/diagrams${diagramId ? `?diagram=${encodeURIComponent(diagramId)}` : ''}`);
-      }}
     />
   );
 }

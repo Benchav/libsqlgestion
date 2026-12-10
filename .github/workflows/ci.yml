@@ -99,8 +99,11 @@ jobs:
           set -euo pipefail
           trap 'status=$?; echo "::error title=CI smoke setup::command failed at line $LINENO (exit $status)"; exit $status' ERR
           CI_ROOT="$PWD/.ci-export-worker"
+          SMOKE_LOG="${RUNNER_TEMP:-/tmp}/export-worker-smoke.log"
+          WORKER_LOG="${RUNNER_TEMP:-/tmp}/export-worker-container.log"
           rm -rf "$CI_ROOT"
           mkdir -p "$CI_ROOT"
+          rm -f "$SMOKE_LOG" "$WORKER_LOG"
           python3 - <<'PY'
           import sqlite3
           db = sqlite3.connect('.ci-export-worker/input.db')
@@ -152,21 +155,21 @@ jobs:
             --url http://127.0.0.1:18099 \
             --token 0123456789abcdef0123456789abcdef \
             --db "$CI_ROOT/input.db" \
-            --timeout 420 >"$CI_ROOT/smoke.log" 2>&1; then
-            cat "$CI_ROOT/smoke.log"
-            docker logs libsqlite-export-worker-ci >"$CI_ROOT/worker.log" 2>&1 || true
-            summary="SMOKE: $(tail -n 12 "$CI_ROOT/smoke.log" | tr '\n' ' ') || WORKER: $(tail -n 50 "$CI_ROOT/worker.log" | tr '\n' ' ')"
+            --timeout 420 >"$SMOKE_LOG" 2>&1; then
+            cat "$SMOKE_LOG"
+            docker logs libsqlite-export-worker-ci >"$WORKER_LOG" 2>&1 || true
+            summary="SMOKE: $(tail -n 12 "$SMOKE_LOG" | tr '\n' ' ') || WORKER: $(tail -n 50 "$WORKER_LOG" | tr '\n' ' ')"
             summary="${summary//'%'/'%25'}"
             summary="${summary//$'\r'/'%0D'}"
             summary="${summary//$'\n'/'%0A'}"
             echo "::error title=Export worker smoke test::${summary:0:12000}"
             exit 1
           fi
-          cat "$CI_ROOT/smoke.log"
+          cat "$SMOKE_LOG"
       - name: Worker logs on failure
         if: failure()
         run: |
-          cat .ci-export-worker/smoke.log 2>/dev/null || true
+          cat "${RUNNER_TEMP:-/tmp}/export-worker-smoke.log" 2>/dev/null || true
           docker logs libsqlite-export-worker-ci 2>&1 | tail -n 200 || true
       - name: Stop smoke-test worker
         if: always()

@@ -100,7 +100,16 @@ def run(
             text=True,
         )
     except subprocess.TimeoutExpired as error:
-        raise CommandError(f"command timed out after {timeout}s: {' '.join(args)}") from error
+        detail = ""
+        for stream in (error.stdout, error.stderr):
+            if stream:
+                if isinstance(stream, bytes):
+                    stream = stream.decode("utf-8", errors="replace")
+                detail += stream
+        raise CommandError(
+            f"command timed out after {timeout}s: {' '.join(args)}"
+            + (f"\n{detail[-4000:]}" if detail else "")
+        ) from error
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         raise CommandError(
@@ -128,7 +137,16 @@ def run_to_log(
                 timeout=timeout,
             )
     except subprocess.TimeoutExpired as error:
-        raise CommandError(f"command timed out after {timeout}s: {' '.join(args)}") from error
+        detail = ""
+        for stream in (error.stdout, error.stderr):
+            if stream:
+                if isinstance(stream, bytes):
+                    stream = stream.decode("utf-8", errors="replace")
+                detail += stream
+        raise CommandError(
+            f"command timed out after {timeout}s: {' '.join(args)}"
+            + (f"\n{detail[-4000:]}" if detail else "")
+        ) from error
     if result.returncode != 0:
         detail = ""
         try:
@@ -797,6 +815,8 @@ def export_job(job_id: str) -> None:
         pgdata.mkdir(parents=True, exist_ok=True)
         os.chmod(pgdata, 0o700)
         port = PG_PORT
+        os.environ["PGHOST"] = "127.0.0.1"
+        os.environ["PGPORT"] = str(port)
         STORE.update(job_id, phase="starting temporary PostgreSQL")
         run(
             [
@@ -805,16 +825,28 @@ def export_job(job_id: str) -> None:
             ],
             timeout=120,
         )
-        run(
-            [
-                "pg_ctl", "-D", str(pgdata), "-o",
-                f"-p {port} -c listen_addresses=127.0.0.1 "
-                "-c fsync=off -c synchronous_commit=off -c full_page_writes=off "
-                "-c max_connections=20",
-                "-w", "start",
-            ],
-            timeout=120,
-        )
+        postgres_log = work / "postgres.log"
+        try:
+            run(
+                [
+                    "pg_ctl", "-D", str(pgdata), "-l", str(postgres_log), "-o",
+                    f"-p {port} -k /tmp -c listen_addresses=127.0.0.1 "
+                    "-c fsync=off -c synchronous_commit=off -c full_page_writes=off "
+                    "-c max_connections=20",
+                    "-w", "start",
+                ],
+                timeout=120,
+            )
+        except Exception as error:  # noqa: BLE001
+            detail = ""
+            try:
+                detail = postgres_log.read_text(encoding="utf-8", errors="replace")[-4000:]
+            except OSError:
+                pass
+            raise RuntimeError(
+                f"PostgreSQL failed to start: {error}"
+                + (f"\n{detail}" if detail.strip() else "")
+            ) from error
 
         try:
             run(

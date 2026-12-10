@@ -19,6 +19,7 @@ const { Project } = require('../dist/domain/entities/Project');
 const { Database } = require('../dist/domain/entities/Database');
 const { AuditLog } = require('../dist/domain/entities/AuditLog');
 const { User } = require('../dist/domain/entities/User');
+const { ProjectMember } = require('../dist/domain/entities/ProjectMember');
 const { StorageSample } = require('../dist/domain/entities/StorageSample');
 const { analyticsCollector } = require('../dist/application/analytics/AnalyticsCollector');
 const { normalizeSql, fingerprintSql, detectOperation } = require('../dist/application/analytics/sql-normalizer');
@@ -218,6 +219,83 @@ test.describe('Analytics', () => {
     assert.ok(Array.isArray(body.topQueriesByFrequency));
     assert.equal(body.topErrors[0].errorCode, 'SQLITE_ERROR');
     assert.ok(body.topErrors[0].lastSeenAt);
+  });
+
+  test('exposes live storage and read/write usage for a database', async () => {
+    const filePath = path.join(
+      process.env.SQLITE_STORAGE_ROOT,
+      'projects',
+      project.id,
+      'databases',
+      `${database.id}.db`,
+    );
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, Buffer.alloc(2048));
+    fs.writeFileSync(`${filePath}-wal`, Buffer.alloc(256));
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/v1/databases/${database.id}/usage`,
+      headers: { cookie: cookieHeader },
+    });
+    assert.equal(response.statusCode, 200, response.payload);
+
+    const body = JSON.parse(response.payload);
+    assert.equal(body.storage.available, true);
+    assert.equal(body.storage.bytes, 2304);
+    assert.equal(body.ioDenied, false);
+    assert.ok(body.io);
+    assert.equal(body.io.windowDays, 7);
+    assert.equal(body.io.queries, 3);
+    assert.equal(body.io.readQueries, 1);
+    assert.equal(body.io.writeQueries, 2);
+    assert.ok(Math.abs(body.io.readWriteRatio - 0.5) < 0.0001);
+  });
+
+  test('hides read/write usage from users without analytics permission', async () => {
+    const createResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: {
+        cookie: cookieHeader,
+        'x-csrf-token-v2': csrfToken,
+        'x-csrf-token': csrfToken,
+      },
+      payload: {
+        email: 'readonly-usage@test.test',
+        password: 'Readonly123!',
+        roleName: 'readonly',
+      },
+    });
+    assert.equal(createResponse.statusCode, 201, createResponse.payload);
+
+    const loginResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'readonly-usage@test.test', password: 'Readonly123!' },
+    });
+    assert.equal(loginResponse.statusCode, 200, loginResponse.payload);
+    const cookies = parseCookies(loginResponse);
+    const readonlyCookieHeader =
+      `libsqlite.accessToken=${cookies['libsqlite.accessToken']}; ` +
+      `libsqlite.csrfToken.v2=${cookies['libsqlite.csrfToken.v2']}`;
+
+    const readonlyUser = await AppDataSource.getRepository(User)
+      .findOneByOrFail({ email: 'readonly-usage@test.test' });
+    const memberRepo = AppDataSource.getRepository(ProjectMember);
+    await memberRepo.save(memberRepo.create({ project, user: readonlyUser }));
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/v1/databases/${database.id}/usage`,
+      headers: { cookie: readonlyCookieHeader },
+    });
+    assert.equal(response.statusCode, 200, response.payload);
+
+    const body = JSON.parse(response.payload);
+    assert.equal(body.storage.available, true);
+    assert.equal(body.io, null);
+    assert.equal(body.ioDenied, true);
   });
 
   test('excludes deleted and unknown databases from usage metrics', async () => {

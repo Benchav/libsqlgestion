@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { AppShell } from '../../../components/AppShell';
@@ -9,6 +9,7 @@ import { SnapshotsCard } from '../../../components/SnapshotsCard';
 import { DatabaseProtectionCard } from '../../../components/DatabaseProtectionCard';
 import { DatabaseDangerZone } from '../../../components/DatabaseDangerZone';
 import { apiRequest } from '../../../lib/api';
+import { formatBytes, formatNumber, formatRatio } from '../../../lib/format';
 import { clearEphemeralDatabaseToken, consumeEphemeralDatabaseToken, setEphemeralDatabaseToken } from '../../../lib/token-cache';
 import { Database, Table2, Terminal, RefreshCw, Key, ChevronRight, HardDrive, CheckCircle2, XCircle, Pencil, X, Copy, Check, Zap, Eye, Network } from 'lucide-react';
 
@@ -55,6 +56,24 @@ type DatabaseDetail = {
   project?: { id: string; name: string };
 };
 
+type DatabaseUsage = {
+  storage: {
+    bytes: number;
+    available: boolean;
+    checkedAt: string;
+  };
+  io: {
+    windowDays: number;
+    from: string;
+    to: string;
+    queries: number;
+    readQueries: number;
+    writeQueries: number;
+    readWriteRatio: number | null;
+  } | null;
+  ioDenied: boolean;
+};
+
 function getRuntimeLabel(metadata?: Record<string, unknown>) {
   const runtime = metadata?.runtime as { provider?: unknown } | undefined;
   if (!runtime || typeof runtime.provider !== 'string') return 'unknown';
@@ -99,6 +118,11 @@ export default function DatabaseDetailPage() {
   const [convertSubdomain, setConvertSubdomain] = useState('');
   const [isConverting, setIsConverting] = useState(false);
   const [convertError, setConvertError] = useState('');
+  const [usage, setUsage] = useState<DatabaseUsage | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState('');
+  const usageAbortRef = useRef<AbortController | null>(null);
+  const usageLoadedAtRef = useRef(0);
 
   async function loadDatabase() {
     try {
@@ -111,9 +135,55 @@ export default function DatabaseDetailPage() {
     }
   }
 
+  const loadUsage = useCallback(async () => {
+    if (!id) return;
+
+    usageAbortRef.current?.abort();
+    const controller = new AbortController();
+    usageAbortRef.current = controller;
+    setUsageLoading(true);
+    setUsageError('');
+
+    try {
+      const result = await apiRequest<DatabaseUsage>(`/databases/${id}/usage`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setUsage(result);
+      usageLoadedAtRef.current = Date.now();
+    } catch (err: any) {
+      if (controller.signal.aborted) return;
+      setUsageError(err?.message || 'Usage unavailable');
+    } finally {
+      if (!controller.signal.aborted) setUsageLoading(false);
+    }
+  }, [id]);
+
   useEffect(() => {
     if (id) loadDatabase();
   }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+    setUsage(null);
+    setUsageError('');
+    void loadUsage();
+  }, [id, loadUsage]);
+
+  useEffect(() => () => {
+    usageAbortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - usageLoadedAtRef.current < 5 * 60_000) return;
+      void loadUsage();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [loadUsage]);
 
   useEffect(() => {
     if (!database || database.status !== 'provisioning') return;
@@ -314,6 +384,28 @@ export default function DatabaseDetailPage() {
   const embeddedSnippet = database?.embeddedReplicaSupported && syncUrl
     ? `# Embedded replica (ERP)\nTURSO_DATABASE_URL=file:/persistent/${localReplicaName}.db\nTURSO_SYNC_URL=${syncUrl}\nTURSO_AUTH_TOKEN=${revealedToken || '<JWT>'}\nTURSO_SYNC_INTERVAL=60`
     : '';
+  const storageValue = usage
+    ? (usage.storage.available ? formatBytes(usage.storage.bytes) : '—')
+    : usageLoading ? 'Loading...' : '—';
+  const storageDetail = usage
+    ? (usage.storage.available ? 'Live file size' : 'Not available for this database')
+    : usageError ? 'Usage unavailable' : '';
+  const usageIo = usage?.io || null;
+  const ioValue = usageIo && usageIo.queries > 0 ? formatRatio(usageIo.readWriteRatio) : '—';
+  let ioDetail = '';
+  if (usageIo) {
+    ioDetail = usageIo.queries > 0
+      ? `${formatNumber(usageIo.readQueries)} reads · ${formatNumber(usageIo.writeQueries)} writes (${usageIo.windowDays}d)`
+      : `No queries recorded (${usageIo.windowDays}d)`;
+  } else if (usage?.ioDenied) {
+    ioDetail = 'Requires analytics permission';
+  } else if (usage) {
+    ioDetail = 'Not available';
+  } else if (usageLoading) {
+    ioDetail = 'Loading...';
+  } else if (usageError) {
+    ioDetail = 'Usage unavailable';
+  }
 
   if (!database && !error) {
     return (
@@ -972,23 +1064,48 @@ await client.execute(\`
           <div className="space-y-6">
             {/* Storage / Meta info */}
             <div className="border border-zinc-800/80 rounded-xl bg-[#0f0f0f] overflow-hidden">
-              <div className="px-6 py-4 border-b border-zinc-800/80 bg-zinc-900/30 flex items-center gap-2">
-                <HardDrive size={16} className="text-zinc-400" />
-                <h2 className="font-medium text-zinc-200">Storage Information</h2>
+              <div className="px-6 py-4 border-b border-zinc-800/80 bg-zinc-900/30 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <HardDrive size={16} className="text-zinc-400" />
+                  <h2 className="font-medium text-zinc-200">Storage Information</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { void loadUsage(); }}
+                  disabled={usageLoading}
+                  className="p-1 text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                  title="Refresh storage information"
+                  aria-label="Refresh storage information"
+                >
+                  <RefreshCw size={14} className={usageLoading ? 'animate-spin' : ''} />
+                </button>
               </div>
               <div className="p-6 space-y-4">
-                <div className="flex justify-between items-center border-b border-zinc-800/50 pb-3">
+                <div className="flex items-start justify-between gap-4 border-b border-zinc-800/50 pb-3">
                   <span className="text-sm text-zinc-500">Storage Used</span>
-                  <span className="text-sm font-medium text-zinc-200">— (Not calculated)</span>
+                  <div className="text-right">
+                    <div className="text-sm font-medium text-zinc-200">{storageValue}</div>
+                    {storageDetail && (
+                      <div className="text-[11px] text-zinc-500" title={usageError || undefined}>
+                        {storageDetail}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex justify-between items-center border-b border-zinc-800/50 pb-3">
+                <div className="flex items-start justify-between gap-4 border-b border-zinc-800/50 pb-3">
                   <span className="text-sm text-zinc-500">Read / Write Ratio</span>
-                  <span className="text-sm font-medium text-zinc-200">—</span>
+                  <div className="text-right">
+                    <div className="text-sm font-medium text-zinc-200">{ioValue}</div>
+                    {ioDetail && <div className="text-[11px] text-zinc-500">{ioDetail}</div>}
+                  </div>
                 </div>
                 <div className="flex justify-between items-center border-b border-zinc-800/50 pb-3">
                   <span className="text-sm text-zinc-500">Database ID</span>
                   <span className="text-xs font-mono text-zinc-400">{database?.id}</span>
                 </div>
+                <p className="text-[11px] leading-relaxed text-zinc-600">
+                  Read/write metrics count only queries routed through the panel or policy gateway.
+                </p>
               </div>
             </div>
           </div>

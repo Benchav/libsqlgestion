@@ -14,6 +14,16 @@ export type AnalyticsInput = {
   databaseId?: string;
 };
 
+export type DatabaseIoSummary = {
+  windowDays: number;
+  from: string;
+  to: string;
+  queries: number;
+  readQueries: number;
+  writeQueries: number;
+  readWriteRatio: number | null;
+};
+
 type AnalyticsWindow = {
   from: Date;
   to: Date;
@@ -308,6 +318,46 @@ export class AnalyticsService {
       topDatabases: databaseUsage
         .filter((database) => database.queries > 0 && (!databaseId || database.id === databaseId))
         .slice(0, 5),
+    };
+  }
+
+  /**
+   * Read/write query counts for a single database. This intentionally uses
+   * the same operation classification and SQLite date format as the analytics
+   * overview so both screens always agree.
+   */
+  async getDatabaseIoSummary(databaseId: string, windowDays = 7): Promise<DatabaseIoSummary> {
+    const trimmedId = databaseId?.trim();
+    if (!trimmedId) throw new Error('database id is required');
+
+    const days = Number.isFinite(windowDays)
+      ? Math.min(30, Math.max(1, Math.floor(windowDays)))
+      : 7;
+    const to = new Date();
+    const from = new Date(to.getTime() - days * DAY_MS);
+
+    const rows = await AppDataSource.query(
+      `SELECT COUNT(*) AS queries,
+              COALESCE(SUM(CASE WHEN ${READ_OPERATION_SQL} THEN 1 ELSE 0 END), 0) AS readQueries,
+              COALESCE(SUM(CASE WHEN ${WRITE_OPERATION_SQL} THEN 1 ELSE 0 END), 0) AS writeQueries
+       FROM query_metrics q
+       WHERE q.databaseId = ? AND q.createdAt >= ? AND q.createdAt <= ?`,
+      [trimmedId, sqlDate(from), sqlDate(to)],
+    );
+
+    const row = rows[0] || {};
+    const queries = numberValue(row.queries);
+    const readQueries = numberValue(row.readQueries);
+    const writeQueries = numberValue(row.writeQueries);
+
+    return {
+      windowDays: days,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      queries,
+      readQueries,
+      writeQueries,
+      readWriteRatio: writeQueries > 0 ? readQueries / writeQueries : null,
     };
   }
 

@@ -2,6 +2,20 @@
 
 This folder contains the project documentation for users, operators and contributors.
 
+## Deployment kit
+
+For new servers, start here:
+
+- [Deployment kit overview](../deploy/README.md)
+- [Deploy on Coolify](../deploy/coolify/README.md)
+- [Wildcard database TLS in Coolify](../deploy/coolify/wildcard-tls.md)
+- [Deploy on a standalone VPS](../deploy/standalone/README.md)
+
+The existing guides below remain as reference for development, operations and
+the legacy/Coolify-oriented stack.
+
+## Project guides
+
 - [Architecture](ARCHITECTURE.md)
 - [Usage Guide](USAGE.md)
 - [Operations Manual](OPERATIONS.md)

@@ -143,6 +143,8 @@ Deep-dive into our extensive guides to master your self-hosted infrastructure:
 | [Deploy Checklist](DEPLOYMENT_CHECKLIST.md) | [Troubleshooting](docs/TROUBLESHOOTING.md) | [Backup & Migration](docs/BACKUP_AND_MIGRATION.md) |
 | [Database Diagrams](docs/DIAGRAMS.md) | [Frontend Guide](docs/FRONTEND.md) | [Analytics](docs/ANALYTICS.md) |
 
+See [CHANGELOG.md](CHANGELOG.md) for notable changes.
+
 <br>
 
 ## Tech Stack

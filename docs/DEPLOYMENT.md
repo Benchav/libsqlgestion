@@ -1,5 +1,16 @@
 # Deployment Guide
 
+## Deployment kit for new servers
+
+For a new Coolify server, use [deploy/coolify/README.md](../deploy/coolify/README.md)
+with `docker-compose.coolify.yml`.
+
+For an empty VPS or Docker host without Coolify, use
+[deploy/standalone/README.md](../deploy/standalone/README.md) and `install.sh`.
+
+The rest of this document covers local development and the existing
+Coolify-oriented stack.
+
 ## Local development
 
 1. Copy `.env.example` to `.env` in `backend/`.
@@ -15,13 +26,16 @@ npm run start
 
 ## Docker Compose
 
-The root `docker-compose.yml` is a starting point for local or VPS deployment.
+The root `docker-compose.yml` is the existing Coolify-oriented stack. It expects
+the external `coolify` network and Coolify's Traefik proxy.
 
-Use it when you want:
+Use the deployment kit when you want:
 
-- persistent control-plane storage
-- SQLite volume persistence
-- a simple single-container backend deployment
+- a new Coolify resource;
+- a standalone VPS with its own Traefik;
+- a panel-only/local SQLite installation.
+
+For the existing production stack, keep using the root Compose file.
 
 ## Coolify
 
@@ -30,7 +44,7 @@ See [COOLIFY.md](../COOLIFY.md) for the detailed Coolify setup and [Public Datab
 In summary:
 
 - deploy the backend as a Docker app
-- expose port `3000`
+- expose port `5000`
 - mount `/app/data`
 - configure `MASTER_KEY`
 - optionally configure discovery and adoption

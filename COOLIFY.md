@@ -3,7 +3,12 @@
 This project is designed to run as a Docker app in Coolify. The backend manages SQLite files and libsql connections, and it can also discover or adopt `.db` files mounted from the server.
 
 For the full end-to-end setup, including Cloudflare DNS, wildcard subdomains, and API integration examples, see [docs/PUBLIC_DATABASES.md](docs/PUBLIC_DATABASES.md).
-The panel also manages public database routing directly, so the Coolify env vars act as bootstrap defaults and fallback values..
+The panel also manages public database routing directly, so the Coolify env vars act as bootstrap defaults and fallback values.
+
+> **New Coolify installations:** use the deployment kit's
+> [Coolify guide](deploy/coolify/README.md) and `docker-compose.coolify.yml`.
+> The existing production app keeps using `/docker-compose.yml`. This document
+> remains the legacy/reference setup for the Coolify-oriented stack.
 
 ## 1. Recommended topology
 

@@ -14,6 +14,7 @@ import migrationRoutes from './controllers/MigrationController';
 import schemaManagementRoutes from './controllers/SchemaManagementController';
 import metricsRoutes from './controllers/MetricsController';
 import snapshotRoutes from './controllers/SnapshotController';
+import databaseExportRoutes from './controllers/DatabaseExportController';
 import analyticsRoutes from './controllers/AnalyticsController';
 import gatewayRoutes from './controllers/GatewayController';
 
@@ -33,6 +34,7 @@ export default async function routes(app: FastifyInstance) {
   app.register(schemaManagementRoutes);
   app.register(metricsRoutes);
   app.register(snapshotRoutes);
+  app.register(databaseExportRoutes);
   app.register(analyticsRoutes);
   app.register(gatewayRoutes);
 }

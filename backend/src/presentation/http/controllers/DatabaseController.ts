@@ -6,6 +6,7 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import { createGunzip } from 'zlib';
 import { DatabaseService } from '../../../application/databases/DatabaseService';
+import { getDatabaseExportService } from '../../../application/exports/DatabaseExportService';
 import { AnalyticsService, DatabaseIoSummary } from '../../../application/analytics/AnalyticsService';
 import { resolveDatabaseStorage } from '../../../application/databases/database-storage';
 import { userHasPermission } from '../../../application/auth/authorization';
@@ -396,7 +397,7 @@ export default async function databaseRoutes(app: FastifyInstance) {
     return reply.send(result);
   });
 
-  app.get('/databases/:id/download', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
+  app.get('/databases/:id/download', { preHandler: [app.authenticate as any], config: { compress: false } }, async (request: FastifyRequest, reply: FastifyReply) => {
     if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
     const access = await ensureDatabaseAccess(request, reply, id);
@@ -406,19 +407,46 @@ export default async function databaseRoutes(app: FastifyInstance) {
       if (!database) return reply.status(404).send({ error: 'database not found' });
 
       assertDatabaseReadsAllowed(database);
-      
-      const filePath = await databaseService.getDatabaseFilePath(id);
-      if (!fs.existsSync(filePath)) {
-        return reply.status(404).send({ error: 'database file not found on disk' });
-      }
 
-      const filename = `${database.name}.db`;
-      reply.header('Content-Disposition', `attachment; filename="${filename}"`);
+      // A live SQLite/libSQL file is not safe to stream while the engine is
+      // writing. Materialize a verified snapshot first, then stream that file.
+      const snapshot = await getDatabaseExportService().createSqliteDownloadSnapshot(id);
+      const safeName = String(database.name || 'database').replace(/[\\/:*?"<>|\r\n]/g, '-');
+      const asciiName = `${safeName}.db`.replace(/[^\x20-\x7E]/g, '_');
+      reply.header(
+        'Content-Disposition',
+        `attachment; filename="${asciiName.replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(`${safeName}.db`)}`,
+      );
       reply.header('Content-Type', 'application/x-sqlite3');
+      reply.header('Cache-Control', 'private, no-store, max-age=0');
+      reply.header('X-Content-Type-Options', 'nosniff');
 
-      const stream = fs.createReadStream(filePath);
-      return reply.send(stream);
+      let released = false;
+      const cleanup = () => {
+        if (released) return;
+        released = true;
+        void snapshot.cleanup();
+      };
+
+      let stream: fs.ReadStream;
+      try {
+        stream = fs.createReadStream(snapshot.filePath);
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
+      stream.once('close', cleanup);
+      stream.once('error', cleanup);
+
+      try {
+        return await reply.send(stream);
+      } catch (error) {
+        stream.destroy();
+        cleanup();
+        throw error;
+      }
     } catch (err: any) {
+      if (reply.sent) return;
       return reply.status(err?.statusCode || 500).send({
         error: err?.message || 'failed to download database file',
         code: err?.code,

@@ -65,6 +65,8 @@ jobs:
             --profile bundled-traefik config >/dev/null
           docker compose --env-file deploy/.env.standalone.example \
             -f docker-compose.standalone.panel.yml -f docker-compose.external-traefik.yml config >/dev/null
+          POSTGRES_EXPORT_WORKER_TOKEN=0123456789abcdef0123456789abcdef \
+            docker compose -f docker-compose.export-worker.yml config >/dev/null
       - name: Bash syntax
         run: |
           bash -n install.sh
@@ -74,8 +76,21 @@ jobs:
           bash -n deploy/scripts/upgrade.sh
           bash -n deploy/scripts/wait-for-health.sh
           bash -n deploy/export/export-postgres.sh
+          bash -n backend/export-worker/entrypoint.sh
       - name: ShellCheck
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck
-          shellcheck -S warning -x install.sh deploy/scripts/*.sh deploy/export/*.sh
+          shellcheck -S warning -x install.sh deploy/scripts/*.sh deploy/export/*.sh backend/export-worker/entrypoint.sh
+      - name: Python worker tests
+        run: |
+          python3 -m py_compile backend/export-worker/worker.py
+          python3 -m unittest discover -s backend/export-worker -p 'test_*.py'
+
+  export-worker:
+    name: Export worker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated worker image
+        run: docker build --tag libsqlite-export-worker:ci backend/export-worker

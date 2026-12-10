@@ -1,0 +1,69 @@
+# Optional isolated PostgreSQL export worker.
+#
+# This file is intentionally separate from docker-compose.yml. It does not
+# modify the production compose or any runtime database container. Deploy it as
+# a separate Coolify Docker Compose resource (or a separate stack) on the same
+# Docker network as the backend.
+#
+# Generate the token once and use the same value in the backend:
+#   openssl rand -hex 32
+#
+# Backend environment (existing app):
+#   POSTGRES_EXPORT_ENABLED=true
+#   POSTGRES_EXPORT_WORKER_URL=http://export-worker:8099
+#   POSTGRES_EXPORT_WORKER_TOKEN=<token>
+#
+# The worker never receives the Docker socket and publishes no ports.
+
+services:
+  export-worker:
+    build:
+      context: ./backend/export-worker
+      dockerfile: Dockerfile
+    image: ${POSTGRES_EXPORT_WORKER_IMAGE:-libsqlite-export-worker:local}
+    container_name: ${POSTGRES_EXPORT_WORKER_CONTAINER:-libsqlite-export-worker}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      EXPORT_WORKER_TOKEN: ${POSTGRES_EXPORT_WORKER_TOKEN:?POSTGRES_EXPORT_WORKER_TOKEN is required}
+      EXPORT_WORKER_PORT: "8099"
+      EXPORT_WORKER_ROOT: /exports
+      EXPORT_WORKER_MAX_BYTES: ${POSTGRES_EXPORT_MAX_SOURCE_BYTES:-4294967296}
+      EXPORT_WORKER_RETENTION_HOURS: ${POSTGRES_EXPORT_RETENTION_HOURS:-24}
+      EXPORT_WORKER_JOB_TIMEOUT_SECONDS: ${POSTGRES_EXPORT_JOB_TIMEOUT_SECONDS:-1800}
+      EXPORT_WORKER_MAX_QUEUE: ${POSTGRES_EXPORT_MAX_QUEUE:-4}
+      HOME: /tmp
+    volumes:
+      - ${POSTGRES_EXPORT_DATA_DIR:-./backend/data/postgres-exports}:/exports
+    tmpfs:
+      - /tmp:rw,size=1g,mode=1777
+      - /run/postgresql:rw,size=16m,mode=1777
+    expose:
+      - "8099"
+    networks:
+      - export
+    pids_limit: 512
+    mem_limit: ${POSTGRES_EXPORT_MEMORY_LIMIT:-2g}
+    cpus: ${POSTGRES_EXPORT_CPUS:-2}
+    shm_size: "256mb"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/health', timeout=3)" >/dev/null 2>&1 || exit 1
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  export:
+    name: ${POSTGRES_EXPORT_NETWORK:-coolify}
+    external: true

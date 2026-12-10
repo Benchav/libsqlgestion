@@ -16,7 +16,9 @@ All notable changes to LibSQLite are documented here.
 - Multi-arch GHCR release workflow for backend, gateway and frontend images.
 - Deployment guides for Coolify, standalone VPS and wildcard database TLS.
 - Env examples for Coolify and standalone deployments.
-- Standalone validated PostgreSQL export tool under `deploy/export/` (not wired to the panel yet).
+- Standalone validated PostgreSQL export tool under `deploy/export/`.
+- Feature-flagged panel PostgreSQL export with isolated worker, pgloader validation, `.sql`, `.dump` and manifest downloads.
+- Consistent SQLite download snapshots (`VACUUM INTO`/libSQL dump replay) instead of streaming the live database file.
 - `GET /databases/:id/usage` API documentation and dashboard storage information.
 
 ### Changed
@@ -24,6 +26,7 @@ All notable changes to LibSQLite are documented here.
 - Corrected backend/frontend port and health-path references in existing documentation.
 - Updated the root README to distinguish Coolify production from new-server installation.
 - Added a `.gitignore` exception for deployment env examples.
+- Database downloads now use a verified snapshot and clean up temporary files after streaming.
 
 ### Security
 
@@ -31,6 +34,8 @@ All notable changes to LibSQLite are documented here.
 - Reinstalls preserve the existing `MASTER_KEY` and skip first-admin creation when `control.db` exists.
 - Backups include `control.db`, `master.key`, configuration and managed data.
 - The installer writes a persistent `master.key` file for backup and recovery.
+- The PostgreSQL worker has no Docker socket, no published ports, a shared-secret token, bounded uploads and a read-only root filesystem.
+- PostgreSQL export is disabled by default and cannot be enabled by the existing compose alone.
 
 ### Not changed
 

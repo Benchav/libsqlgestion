@@ -198,6 +198,83 @@ export class SnapshotService {
     return effectiveType === 'sqlite' || effectiveType === 'libsql';
   }
 
+  /**
+   * Creates a disposable, consistent SQLite source for an export or direct
+   * download. It deliberately does not create a database_snapshots row: export
+   * jobs have their own lifecycle, retention and audit trail.
+   *
+   * The caller owns the returned file and must remove it (and its sidecars)
+   * when the export/download finishes.
+   */
+  async createExportSnapshot(databaseId: string, directory: string): Promise<{
+    filePath: string;
+    fileName: string;
+    sizeBytes: number;
+    checksumSha256: string;
+    metadata: Record<string, unknown>;
+  }> {
+    const database = await this.databaseRepo.findOne({ where: { id: databaseId }, relations: ['project'] });
+    if (!database) throw httpError(404, 'database not found');
+    if (!this.supportsDatabase(database)) {
+      throw httpError(409, 'exports are only available for managed SQLite and libSQL databases');
+    }
+
+    const effectiveType = resolveEffectiveDatabaseType(database);
+    const sourcePath = effectiveType === 'sqlite'
+      ? resolveLocalDatabasePath(database, { createIfMissing: false })
+      : null;
+    if (effectiveType === 'sqlite' && !sourcePath) {
+      throw httpError(404, 'database file not found on disk');
+    }
+
+    const exportDir = path.resolve(directory);
+    await fs.promises.mkdir(exportDir, { recursive: true, mode: 0o700 });
+    await fs.promises.chmod(exportDir, 0o700).catch(() => undefined);
+    const exportId = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    const filePath = path.join(exportDir, `export-${exportId}.db`);
+    const tempPath = path.join(exportDir, `.tmp-export-${exportId}.db`);
+
+    const artifact = await this.runExclusive(async () => {
+      await this.removeFileAndSidecars(filePath);
+      await this.removeFileAndSidecars(tempPath);
+      try {
+        if (effectiveType === 'libsql') {
+          const libsqlArtifact = await this.createLibsqlSnapshotFile(database, {
+            mode: 'sqlite',
+            snapshotId: exportId,
+            primaryPath: filePath,
+          });
+          // createLibsqlSnapshotFile falls back to the raw SQL dump when the
+          // replay cannot be materialized. A PostgreSQL exporter needs a real
+          // SQLite file, so never hand back a .sql fallback as if it were one.
+          if (!/\.db$/i.test(libsqlArtifact.filePath)) {
+            await this.removeFileAndSidecars(libsqlArtifact.filePath);
+            throw httpError(
+              500,
+              'the libSQL dump could not be materialized as a verified SQLite file for export',
+            );
+          }
+          return libsqlArtifact;
+        }
+        return await this.createSqliteSnapshotFile(sourcePath as string, tempPath, filePath);
+      } catch (error) {
+        await this.removeFileAndSidecars(filePath);
+        await this.removeFileAndSidecars(tempPath);
+        await this.removeFileAndSidecars(filePath.replace(/\.db$/i, '.sql'));
+        throw error;
+      }
+    });
+
+    await fs.promises.chmod(artifact.filePath, 0o600).catch(() => undefined);
+    return {
+      filePath: artifact.filePath,
+      fileName: artifact.fileName,
+      sizeBytes: artifact.sizeBytes,
+      checksumSha256: artifact.checksumSha256,
+      metadata: artifact.metadata,
+    };
+  }
+
   async listSnapshots(databaseId: string, options: SnapshotListOptions = {}) {
     const limit = Math.min(100, Math.max(1, Math.floor(options.limit || 50)));
     const snapshots = await this.snapshotRepo.find({

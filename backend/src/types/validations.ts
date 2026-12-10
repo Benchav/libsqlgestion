@@ -80,6 +80,14 @@ export const snapshotDownloadQuerySchema = z.object({
   format: z.enum(['db', 'sql']).optional(),
 });
 
+export const createDatabaseExportSchema = z.object({
+  format: z.literal('postgresql').optional(),
+});
+
+export const databaseExportDownloadQuerySchema = z.object({
+  format: z.enum(['sql', 'dump', 'manifest']),
+});
+
 export const snapshotPolicySchema = z.object({
   restorePointIntervalMinutes: z.coerce.number().int().min(5).max(1440).optional(),
   dailyEnabled: z.boolean().optional(),

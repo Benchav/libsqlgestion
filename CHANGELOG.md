@@ -16,6 +16,7 @@ All notable changes to LibSQLite are documented here.
 - Multi-arch GHCR release workflow for backend, gateway and frontend images.
 - Deployment guides for Coolify, standalone VPS and wildcard database TLS.
 - Env examples for Coolify and standalone deployments.
+- Standalone validated PostgreSQL export tool under `deploy/export/` (not wired to the panel yet).
 - `GET /databases/:id/usage` API documentation and dashboard storage information.
 
 ### Changed

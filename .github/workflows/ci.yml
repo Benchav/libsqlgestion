@@ -97,6 +97,7 @@ jobs:
       - name: End-to-end PostgreSQL conversion smoke test
         run: |
           set -euo pipefail
+          trap 'status=$?; echo "::error title=CI smoke setup::command failed at line $LINENO (exit $status)"; exit $status' ERR
           CI_ROOT="$PWD/.ci-export-worker"
           rm -rf "$CI_ROOT"
           mkdir -p "$CI_ROOT"
@@ -119,7 +120,7 @@ jobs:
           db.close()
           PY
           docker rm -f libsqlite-export-worker-ci >/dev/null 2>&1 || true
-          docker run -d --name libsqlite-export-worker-ci \
+          if ! docker run -d --name libsqlite-export-worker-ci \
             --read-only \
             --tmpfs /tmp:rw,size=1g,mode=1777 \
             --tmpfs /run/postgresql:rw,size=16m,mode=1777 \
@@ -127,7 +128,12 @@ jobs:
             -e EXPORT_WORKER_TOKEN=0123456789abcdef0123456789abcdef \
             -e EXPORT_WORKER_ROOT=/exports \
             -v "$CI_ROOT:/exports" \
-            libsqlite-export-worker:ci
+            libsqlite-export-worker:ci; then
+            logs="$(docker logs libsqlite-export-worker-ci 2>&1 || true)"
+            logs="${logs//'%'/'%25'}"; logs="${logs//$'\r'/'%0D'}"; logs="${logs//$'\n'/'%0A'}"
+            echo "::error title=Worker start::${logs:0:12000}"
+            exit 1
+          fi
           ready=0
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:18099/health >/dev/null; then
@@ -137,7 +143,9 @@ jobs:
             sleep 2
           done
           if [ "$ready" -ne 1 ]; then
-            docker logs libsqlite-export-worker-ci || true
+            logs="$(docker logs libsqlite-export-worker-ci 2>&1 || true)"
+            logs="${logs//'%'/'%25'}"; logs="${logs//$'\r'/'%0D'}"; logs="${logs//$'\n'/'%0A'}"
+            echo "::error title=Worker health::${logs:0:12000}"
             exit 1
           fi
           set +e

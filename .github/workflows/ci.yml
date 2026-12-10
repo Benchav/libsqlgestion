@@ -64,12 +64,35 @@ jobs:
       - run: npm ci
       - name: Verify the exact commands used locally
         run: |
+          set -euo pipefail
           node --check scripts/preflight.mjs
           node --check scripts/npm-command.mjs
           node --check scripts/run-all-tests.mjs
           node --check scripts/build-all.mjs
-          npm run build
-          npm test
+
+          run_and_report() {
+            local label="$1"
+            shift
+            local log_file="/tmp/libsqlite-${label}.log"
+            set +e
+            "$@" >"$log_file" 2>&1
+            local status=$?
+            set -e
+            if [ "$status" -ne 0 ]; then
+              tail -n 200 "$log_file"
+              local summary
+              summary="$(tail -n 150 "$log_file" | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tr '\n' ' ')"
+              summary="${summary//'%'/'%25'}"
+              summary="${summary//$'\r'/'%0D'}"
+              summary="${summary//$'\n'/'%0A'}"
+              echo "::error title=Root ${label} failed::${summary:0:14000}"
+              return "$status"
+            fi
+            tail -n 25 "$log_file"
+          }
+
+          run_and_report build npm run build
+          run_and_report test npm test
 
   deploy-config:
     name: Deployment config and scripts

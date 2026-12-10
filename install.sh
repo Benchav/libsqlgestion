@@ -370,6 +370,11 @@ GATEWAY_INTERNAL_TOKEN=$GATEWAY_INTERNAL_TOKEN
 EOF
 chmod 600 "$ENV_FILE"
 
+# Write the same key to the file the Dockerfile expects. This keeps backups and
+# manual recovery consistent even when MASTER_KEY is supplied via .env.
+printf '%s' "$MASTER_KEY" > "$DATA_DIR/backend/master.key"
+chmod 600 "$DATA_DIR/backend/master.key"
+
 cat > "$DATA_DIR/install.env" <<EOF
 LIBSQLITE_DATA_DIR=$DATA_DIR
 LIBSQLITE_SOURCE_DIR=$SOURCE_DIR

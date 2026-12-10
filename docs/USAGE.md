@@ -57,7 +57,7 @@ Create the first user by sending email and password.
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/auth/register \
+curl -X POST http://localhost:5000/api/v1/auth/register \
   -H "Content-Type: application/json" \
   -d '{"email":"admin@example.com","password":"StrongPassword123!"}'
 ```
@@ -79,7 +79,7 @@ Use the same endpoint for normal authentication:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/auth/login \
+curl -X POST http://localhost:5000/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"admin@example.com","password":"StrongPassword123!"}'
 ```
@@ -95,7 +95,7 @@ Endpoint:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/projects \
+curl -X POST http://localhost:5000/api/v1/projects \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{"name":"Billing"}'
@@ -116,7 +116,7 @@ Endpoint:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/databases \
+curl -X POST http://localhost:5000/api/v1/databases \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -158,7 +158,7 @@ Endpoint:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/databases/import-sqlite \
+curl -X POST http://localhost:5000/api/v1/databases/import-sqlite \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -210,7 +210,7 @@ Endpoint:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/discovery/sqlite/scan \
+curl -X POST http://localhost:5000/api/v1/discovery/sqlite/scan \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -239,7 +239,7 @@ Endpoint for adoption:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/discovery/sqlite/adopt \
+curl -X POST http://localhost:5000/api/v1/discovery/sqlite/adopt \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -259,7 +259,7 @@ Endpoint:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/provisioning/libsql \
+curl -X POST http://localhost:5000/api/v1/provisioning/libsql \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -291,7 +291,7 @@ Endpoint:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/databases/<dbId>/query \
+curl -X POST http://localhost:5000/api/v1/databases/<dbId>/query \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -314,7 +314,7 @@ Endpoint:
 Example:
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/databases/<dbId>/migrations \
+curl -X POST http://localhost:5000/api/v1/databases/<dbId>/migrations \
   -H "Authorization: Bearer <accessToken>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -342,8 +342,8 @@ This is useful when:
 Use:
 
 - `GET /api/v1/audit`
-- `GET /health`
-- `GET /ready`
+- `GET /api/v1/health`
+- `GET /api/v1/ready`
 
 These endpoints help you verify:
 

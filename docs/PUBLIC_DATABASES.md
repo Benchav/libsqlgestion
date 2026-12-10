@@ -46,7 +46,7 @@ Deploy the LibSQLite backend in Coolify as a Docker Compose or Nixpacks app.
 # Core settings
 MASTER_KEY=<64 hex chars>
 DATABASE_FILE=/app/data/control.db
-PORT=3000
+PORT=5000
 
 # Docker Socket (Mandatory for spawning libSQL containers)
 DOCKER_SOCKET_PATH=/var/run/docker.sock

@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to LibSQLite are documented here.
+
+## [Unreleased] - 2026-12-10
+
+### Added
+
+- Coolify deployment template `docker-compose.coolify.yml` for new Docker Compose resources.
+- Standalone VPS installer `install.sh` with one-command panel-only and full modes.
+- Panel-only/local SQLite mode without Docker socket or public libSQL URLs.
+- Full runtime mode with dedicated libSQL containers, wildcard DNS and DNS-01 TLS.
+- Support for an existing external Traefik via `docker-compose.external-traefik.yml`.
+- Backup, restore and upgrade scripts with a daily systemd backup timer.
+- GitHub Actions CI for tests, frontend build, Compose validation and ShellCheck.
+- Multi-arch GHCR release workflow for backend, gateway and frontend images.
+- Deployment guides for Coolify, standalone VPS and wildcard database TLS.
+- Env examples for Coolify and standalone deployments.
+- `GET /databases/:id/usage` API documentation and dashboard storage information.
+
+### Changed
+
+- Corrected backend/frontend port and health-path references in existing documentation.
+- Updated the root README to distinguish Coolify production from new-server installation.
+- Added a `.gitignore` exception for deployment env examples.
+
+### Security
+
+- The standalone installer refuses to run on a host with Coolify detected.
+- Reinstalls preserve the existing `MASTER_KEY` and skip first-admin creation when `control.db` exists.
+- Backups include `control.db`, `master.key`, configuration and managed data.
+- The installer writes a persistent `master.key` file for backup and recovery.
+
+### Not changed
+
+- The existing root `docker-compose.yml`.
+- Existing Dockerfiles.
+- Database tokens, `MASTER_KEY`, volumes, networks or data-plane containers.

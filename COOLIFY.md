@@ -3,7 +3,12 @@
 This project is designed to run as a Docker app in Coolify. The backend manages SQLite files and libsql connections, and it can also discover or adopt `.db` files mounted from the server.
 
 For the full end-to-end setup, including Cloudflare DNS, wildcard subdomains, and API integration examples, see [docs/PUBLIC_DATABASES.md](docs/PUBLIC_DATABASES.md).
-The panel also manages public database routing directly, so the Coolify env vars act as bootstrap defaults and fallback values..
+The panel also manages public database routing directly, so the Coolify env vars act as bootstrap defaults and fallback values.
+
+> **New Coolify installations:** use the deployment kit's
+> [Coolify guide](deploy/coolify/README.md) and `docker-compose.coolify.yml`.
+> The existing production app keeps using `/docker-compose.yml`. This document
+> remains the legacy/reference setup for the Coolify-oriented stack.
 
 ## 1. Recommended topology
 
@@ -22,8 +27,8 @@ Use these settings:
 
 - Build context: repository root or `backend/` depending on how you wire the app in Coolify.
 - Dockerfile: `backend/Dockerfile`
-- Exposed port: `3000`
-- Health check path: `/health`
+- Exposed port: `5000`
+- Health check path: `/api/v1/health`
 - If you are using Cloudflare Tunnel, make sure the hostname you expose for database traffic is reachable from your ERP and from the machine where you run migrations.
 
 ## 3. Environment variables
@@ -33,7 +38,7 @@ Set these in Coolify:
 ```env
 MASTER_KEY=<64 hex chars>
 DATABASE_FILE=/app/data/control.db
-PORT=3000
+PORT=5000
 CORS_ORIGIN=https://panel.tudominio.com
 SQLITE_STORAGE_ROOT=/app/data/sqlite
 SQLITE_DISCOVERY_PATH=/app/data/sqlite

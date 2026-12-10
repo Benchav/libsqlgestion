@@ -8,6 +8,7 @@ frontend/node_modules/
 .env
 .env.*
 !.env.example
+!deploy/.env.*.example
 *.key
 *.pem
 

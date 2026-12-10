@@ -12,6 +12,12 @@ const storageRoot = path.join(tempDir, 'storage');
 process.env.DATABASE_FILE = testDbPath;
 process.env.SQLITE_STORAGE_ROOT = storageRoot;
 process.env.MASTER_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+// This test exercises LOCAL-FILE backups. GitHub's Linux runner has a real
+// /var/run/docker.sock, so point the runtime service at a missing socket to
+// keep the backup local instead of provisioning a runtime.
+process.env.DOCKER_SOCKET_PATH = path.join(tempDir, 'missing-docker.sock');
+process.env.LIBSQL_REQUIRE_PRIMARY = 'false';
+process.env.LIBSQL_ALLOW_LOCAL_FILE = 'true';
 
 const { AppDataSource } = require('../dist/infrastructure/db/data-source');
 const { bootstrapSecurityCatalog } = require('../dist/application/auth/auth.bootstrap');

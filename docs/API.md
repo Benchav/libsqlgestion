@@ -261,6 +261,57 @@ sidecars. Requires `databases.read` and project access.
 - Read/write counts only include queries captured by the panel or the policy
   gateway. Direct clients that bypass the gateway are not counted.
 
+### `GET /databases/:id/download`
+
+Downloads a **consistent SQLite snapshot**, not the live file. Local SQLite
+databases are copied with `VACUUM INTO`; managed libSQL databases use the
+engine `/dump` endpoint and a verified replay. The temporary snapshot is removed
+after the response stream closes. Requires `databases.read`, project access and
+`blockReads=false`.
+
+### `GET /databases/:id/export-capabilities`
+
+Reports whether the feature-flagged PostgreSQL export is configured and whether
+the isolated worker is healthy. SQLite download remains available regardless.
+
+### `POST /databases/:id/exports`
+
+Starts an asynchronous PostgreSQL export. Requires `databases.read`, project
+access and `blockReads=false`.
+
+```json
+{ "format": "postgresql" }
+```
+
+Returns `202` with an export job. Only one active PostgreSQL export per database
+is allowed. If the feature flag is off, returns `503`. If the worker is
+unavailable, the job fails without affecting SQLite downloads.
+
+### `GET /databases/:id/exports`
+
+Lists the 20 most recent export jobs for the database. Status values are
+`queued`, `preparing`, `uploading`, `converting`, `validating`, `ready`,
+`failed` and `expired`.
+
+### `GET /databases/:id/exports/:exportId`
+
+Returns one export job. `ready` jobs expose `downloadFormats` and warnings from
+the validation manifest. Worker job IDs and tokens are never returned.
+
+### `GET /databases/:id/exports/:exportId/download`
+
+Downloads a validated artifact after the job is `ready`:
+
+```text
+?format=sql       plain SQL dump
+?format=dump      custom-format pg_dump archive
+?format=manifest  validation manifest and unsupported objects
+```
+
+The backend proxies the file from the isolated worker. The worker is never
+published directly. Dumps expire according to
+`POSTGRES_EXPORT_RETENTION_HOURS` (default 24 hours).
+
 ### `PATCH /databases/:id/protection`
 
 Updates one or more data-plane protection flags. Requires `databases.write` and
@@ -277,10 +328,10 @@ project access. At least one flag must be present:
 Behaviour:
 
 - `blockReads` rejects statements that return rows (`SELECT`, read `PRAGMA`,
-  `EXPLAIN`, and DML with `RETURNING`) and blocks the Studio, schema reads and
-  database downloads. Automatic snapshots, restores and snapshot downloads
-  remain available as administrative recovery operations, and health checks
-  continue so recovery is still possible.
+  `EXPLAIN`, and DML with `RETURNING`) and blocks the Studio, schema reads,
+  database downloads and PostgreSQL exports. Automatic snapshots, restores and
+  snapshot downloads remain available as administrative recovery operations, and
+  health checks continue so recovery is still possible.
 - `blockWrites` rejects DML, DDL, mutating PRAGMAs, `ATTACH`/`DETACH`,
   `VACUUM`, `ANALYZE` and `REINDEX`. Transaction control statements are allowed
   so an open transaction can be committed or rolled back.

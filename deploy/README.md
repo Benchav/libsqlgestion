@@ -25,6 +25,7 @@ docker-compose.standalone.yml              Standalone runtime/full mode
 docker-compose.standalone.panel.yml        Standalone panel/local mode
 docker-compose.standalone.wildcard.yml     DNS-01 override for full mode
 docker-compose.external-traefik.yml        Existing Traefik override
+docker-compose.export-worker.yml           Optional isolated PostgreSQL export worker
 install.sh                                 Standalone one-command installer
 deploy/.env.coolify.example                Coolify env reference
 deploy/.env.standalone.example             Standalone env reference
@@ -33,7 +34,7 @@ deploy/coolify/wildcard-tls.md             Wildcard TLS guide
 deploy/standalone/README.md                Standalone guide
 deploy/scripts/                            Backup, restore, upgrade, health
 deploy/systemd/                            Daily backup timer
-deploy/export/                             Validated PostgreSQL export tool
+deploy/export/                             Validated SQLite -> PostgreSQL export
 ```
 
 ## Existing production

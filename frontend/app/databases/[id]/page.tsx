@@ -8,6 +8,7 @@ import { TokenReveal } from '../../../components/TokenReveal';
 import { SnapshotsCard } from '../../../components/SnapshotsCard';
 import { DatabaseProtectionCard } from '../../../components/DatabaseProtectionCard';
 import { DatabaseDangerZone } from '../../../components/DatabaseDangerZone';
+import { DatabaseExportMenu } from '../../../components/DatabaseExportMenu';
 import { apiRequest } from '../../../lib/api';
 import { formatBytes, formatNumber, formatRatio } from '../../../lib/format';
 import { clearEphemeralDatabaseToken, consumeEphemeralDatabaseToken, setEphemeralDatabaseToken } from '../../../lib/token-cache';
@@ -111,8 +112,6 @@ export default function DatabaseDetailPage() {
   const [healthStatus, setHealthStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [healthMessage, setHealthMessage] = useState('');
   const [isEditOpen, setIsEditOpen] = useState(false);
-  const [downloadState, setDownloadState] = useState<'idle' | 'working' | 'success'>('idle');
-  const downloadResetTimer = useRef<number | null>(null);
   const [copiedKey, setCopiedKey] = useState('');
   const [isConvertOpen, setIsConvertOpen] = useState(false);
   const [convertSubdomain, setConvertSubdomain] = useState('');
@@ -192,12 +191,6 @@ export default function DatabaseDetailPage() {
     }, 2500);
     return () => clearInterval(interval);
   }, [id, database?.status]);
-
-  useEffect(() => () => {
-    if (downloadResetTimer.current !== null) {
-      window.clearTimeout(downloadResetTimer.current);
-    }
-  }, []);
 
   async function handleTestConnection() {
     setTestStatus('testing');
@@ -300,51 +293,6 @@ export default function DatabaseDetailPage() {
     setTokenStatus('success');
     setTokenMessage('New token generated. Copy it now; the previous panel token is no longer valid.');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  async function handleDownloadDatabase() {
-    if (downloadState === 'working') return;
-
-    if (downloadResetTimer.current !== null) {
-      window.clearTimeout(downloadResetTimer.current);
-      downloadResetTimer.current = null;
-    }
-
-    setError('');
-    setDownloadState('working');
-    try {
-      const response = await fetch(`/api/v1/databases/${id}/download`, {
-        method: 'GET',
-        credentials: 'include',
-      });
-      if (!response.ok) {
-        let details = '';
-        try {
-          const payload = await response.json();
-          details = typeof payload?.error === 'string' ? payload.error : '';
-        } catch {
-          // The error response may not be JSON.
-        }
-        throw new Error(details || `Failed to download database file (${response.status})`);
-      }
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${database?.name || 'database'}.db`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-      setDownloadState('success');
-      downloadResetTimer.current = window.setTimeout(() => {
-        setDownloadState('idle');
-        downloadResetTimer.current = null;
-      }, 3000);
-    } catch (err: any) {
-      setDownloadState('idle');
-      setError(err?.message || 'Error downloading database');
-    }
   }
 
   async function copyText(value: string, key: string) {
@@ -539,15 +487,10 @@ export default function DatabaseDetailPage() {
               >
                 <Pencil size={16} /> Edit Database
               </button>
-              <button
-                onClick={handleDownloadDatabase}
-                disabled={downloadState === 'working'}
-                aria-busy={downloadState === 'working'}
-                className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700 disabled:cursor-wait disabled:opacity-60"
-              >
-                <RefreshCw size={16} className={downloadState === 'working' ? 'animate-spin' : ''} />
-                {downloadState === 'working' ? 'Downloading...' : 'Download'}
-              </button>
+              <DatabaseExportMenu
+                databaseId={id}
+                databaseName={database?.name || 'database'}
+              />
               <button
                 onClick={() => router.push(`/databases/${id}/diagrams`)}
                 className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
@@ -563,22 +506,6 @@ export default function DatabaseDetailPage() {
             </div>
           </div>
         </div>
-
-        {downloadState !== 'idle' && (
-          <div className="mb-6 flex items-center gap-2 text-sm" role="status" aria-live="polite">
-            {downloadState === 'working' ? (
-              <>
-                <RefreshCw size={16} className="animate-spin text-zinc-400" />
-                <span className="text-zinc-400">Preparing database file...</span>
-              </>
-            ) : (
-              <>
-                <CheckCircle2 size={16} className="text-emerald-400" />
-                <span className="text-emerald-400">Download started. Check your browser downloads.</span>
-              </>
-            )}
-          </div>
-        )}
 
         {error && (
           <div className="mb-6 bg-red-500/10 border border-red-500/20 text-red-400 px-4 py-3 rounded-lg text-sm">

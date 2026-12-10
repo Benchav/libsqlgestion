@@ -47,6 +47,57 @@ jobs:
       - run: npm run build
         working-directory: frontend
 
+  quality-gate:
+    name: Root npm test and build
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:5000/api/v1
+      INTERNAL_API_URL: http://backend:5000/api/v1
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Verify the exact commands used locally
+        run: |
+          set -euo pipefail
+          node --check scripts/preflight.mjs
+          node --check scripts/npm-command.mjs
+          node --check scripts/run-all-tests.mjs
+          node --check scripts/build-all.mjs
+
+          run_and_report() {
+            local label="$1"
+            shift
+            local log_file="/tmp/libsqlite-${label}.log"
+            set +e
+            "$@" >"$log_file" 2>&1
+            local status=$?
+            set -e
+            if [ "$status" -ne 0 ]; then
+              tail -n 120 "$log_file"
+              local relevant=""
+              relevant="$(grep -aE 'FAILED|Smoke test failed|Preflight fall|AssertionError|Error:|ERR!|EPERM|EBUSY|QA|QUALITY GATE|✖|❌' "$log_file" | tail -n 40 || true)"
+              local tail_text
+              tail_text="$(tail -n 60 "$log_file")"
+              local summary="RELEVANT: ${relevant} || TAIL: ${tail_text}"
+              summary="$(printf '%s' "$summary" | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tr '\n' ' ')"
+              summary="${summary//'%'/'%25'}"
+              summary="${summary//$'\r'/'%0D'}"
+              summary="${summary//$'\n'/'%0A'}"
+              echo "::error title=Root ${label} failed::${summary:0:18000}"
+              return "$status"
+            fi
+            tail -n 25 "$log_file"
+          }
+
+          run_and_report build npm run build
+          run_and_report test npm test
+
   deploy-config:
     name: Deployment config and scripts
     runs-on: ubuntu-latest
@@ -65,6 +116,8 @@ jobs:
             --profile bundled-traefik config >/dev/null
           docker compose --env-file deploy/.env.standalone.example \
             -f docker-compose.standalone.panel.yml -f docker-compose.external-traefik.yml config >/dev/null
+          POSTGRES_EXPORT_WORKER_TOKEN=0123456789abcdef0123456789abcdef \
+            docker compose -f docker-compose.export-worker.yml config >/dev/null
       - name: Bash syntax
         run: |
           bash -n install.sh
@@ -74,8 +127,101 @@ jobs:
           bash -n deploy/scripts/upgrade.sh
           bash -n deploy/scripts/wait-for-health.sh
           bash -n deploy/export/export-postgres.sh
+          bash -n backend/export-worker/entrypoint.sh
       - name: ShellCheck
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck
-          shellcheck -S warning -x install.sh deploy/scripts/*.sh deploy/export/*.sh
+          shellcheck -S warning -x install.sh deploy/scripts/*.sh deploy/export/*.sh backend/export-worker/entrypoint.sh
+      - name: Python worker tests
+        run: |
+          python3 -m py_compile backend/export-worker/worker.py
+          python3 -m unittest discover -s backend/export-worker -p 'test_*.py'
+
+  export-worker:
+    name: Export worker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated worker image
+        run: docker build --tag libsqlite-export-worker:ci backend/export-worker
+      - name: End-to-end PostgreSQL conversion smoke test
+        run: |
+          set -euo pipefail
+          trap 'status=$?; echo "::error title=CI smoke setup::command failed at line $LINENO (exit $status)"; exit $status' ERR
+          CI_ROOT="$PWD/.ci-export-worker"
+          SMOKE_LOG="${RUNNER_TEMP:-/tmp}/export-worker-smoke.log"
+          WORKER_LOG="${RUNNER_TEMP:-/tmp}/export-worker-container.log"
+          rm -rf "$CI_ROOT"
+          mkdir -p "$CI_ROOT"
+          rm -f "$SMOKE_LOG" "$WORKER_LOG"
+          python3 - <<'PY'
+          import sqlite3
+          db = sqlite3.connect('.ci-export-worker/input.db')
+          db.executescript("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE items (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL UNIQUE,
+              parent_id INTEGER REFERENCES items(id)
+            );
+            INSERT INTO items(name, parent_id) VALUES ('one', NULL), ('two', 1), ('three', 2);
+            CREATE VIEW item_view AS SELECT name FROM items;
+            CREATE TRIGGER item_trigger AFTER INSERT ON items BEGIN SELECT 1; END;
+            PRAGMA user_version = 7;
+          """)
+          db.commit()
+          db.close()
+          PY
+          docker rm -f libsqlite-export-worker-ci >/dev/null 2>&1 || true
+          if ! docker run -d --name libsqlite-export-worker-ci \
+            --read-only \
+            --tmpfs /tmp:rw,size=1g,mode=1777 \
+            --tmpfs /run/postgresql:rw,size=16m,mode=1777 \
+            -p 127.0.0.1:18099:8099 \
+            -e EXPORT_WORKER_TOKEN=0123456789abcdef0123456789abcdef \
+            -e EXPORT_WORKER_ROOT=/exports \
+            -v "$CI_ROOT:/exports" \
+            libsqlite-export-worker:ci; then
+            logs="$(docker logs libsqlite-export-worker-ci 2>&1 || true)"
+            logs="${logs//'%'/'%25'}"; logs="${logs//$'\r'/'%0D'}"; logs="${logs//$'\n'/'%0A'}"
+            echo "::error title=Worker start::${logs:0:12000}"
+            exit 1
+          fi
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18099/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            logs="$(docker logs libsqlite-export-worker-ci 2>&1 || true)"
+            logs="${logs//'%'/'%25'}"; logs="${logs//$'\r'/'%0D'}"; logs="${logs//$'\n'/'%0A'}"
+            echo "::error title=Worker health::${logs:0:12000}"
+            exit 1
+          fi
+          if ! python3 backend/export-worker/smoke_test.py \
+            --url http://127.0.0.1:18099 \
+            --token 0123456789abcdef0123456789abcdef \
+            --db "$CI_ROOT/input.db" \
+            --timeout 420 >"$SMOKE_LOG" 2>&1; then
+            cat "$SMOKE_LOG"
+            docker logs libsqlite-export-worker-ci >"$WORKER_LOG" 2>&1 || true
+            summary="SMOKE: $(tail -n 12 "$SMOKE_LOG" | tr '\n' ' ') || WORKER: $(tail -n 50 "$WORKER_LOG" | tr '\n' ' ')"
+            summary="${summary//'%'/'%25'}"
+            summary="${summary//$'\r'/'%0D'}"
+            summary="${summary//$'\n'/'%0A'}"
+            echo "::error title=Export worker smoke test::${summary:0:12000}"
+            exit 1
+          fi
+          cat "$SMOKE_LOG"
+      - name: Worker logs on failure
+        if: failure()
+        run: |
+          cat "${RUNNER_TEMP:-/tmp}/export-worker-smoke.log" 2>/dev/null || true
+          docker logs libsqlite-export-worker-ci 2>&1 | tail -n 200 || true
+      - name: Stop smoke-test worker
+        if: always()
+        run: docker rm -f libsqlite-export-worker-ci || true

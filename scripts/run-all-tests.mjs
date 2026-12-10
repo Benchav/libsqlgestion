@@ -1,13 +1,6 @@
-import { spawn } from 'child_process';
 import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const rootDir = path.resolve(__dirname, '..');
-
-const isWindows = process.platform === 'win32';
-const npmCmd = isWindows ? 'npm.cmd' : 'npm';
+import { rootDir, runPreflight } from './preflight.mjs';
+import { spawnNpm } from './npm-command.mjs';
 
 // Códigos de color ANSI para terminal
 const colors = {
@@ -32,10 +25,8 @@ function runStage(stageNumber, totalStages, title, cwd, args) {
     console.log(`${colors.bold}${colors.blue}▶ [${stageNumber}/${totalStages}] ${title}...${colors.reset}`);
     const startTime = Date.now();
 
-    const proc = spawn(npmCmd, args, {
+    const proc = spawnNpm(args, {
       cwd: path.resolve(rootDir, cwd),
-      stdio: 'inherit',
-      shell: isWindows,
       env: { ...process.env, FORCE_COLOR: '1' },
     });
 
@@ -45,8 +36,8 @@ function runStage(stageNumber, totalStages, title, cwd, args) {
         console.log(`\n${colors.bold}${colors.green}✔ [${stageNumber}/${totalStages}] ${title} PASSED (${elapsed}s)${colors.reset}\n`);
         resolve({ ok: true, elapsed });
       } else {
-        console.log(`\n${colors.bold}${colors.red}✖ [${stageNumber}/${totalStages}] ${title} FAILED with code ${code} (${elapsed}s)${colors.reset}\n`);
-        resolve({ ok: false, elapsed, code });
+        console.log(`\n${colors.bold}${colors.red}✖ [${stageNumber}/${totalStages}] ${title} FAILED with code ${code ?? 'signal'} (${elapsed}s)${colors.reset}\n`);
+        resolve({ ok: false, elapsed, code: code ?? 1 });
       }
     });
 
@@ -61,6 +52,11 @@ async function main() {
   const globalStart = Date.now();
 
   logHeader('LIBSQLITE QUALITY GATE: VALIDACIÓN COMPLETA (BACKEND + FRONTEND)');
+
+  if (!runPreflight()) {
+    console.log(`${colors.bold}${colors.red}❌ QUALITY GATE ABORTADO EN EL PREFLIGHT.${colors.reset}\n`);
+    process.exit(1);
+  }
 
   const stages = [
     {
@@ -97,6 +93,9 @@ async function main() {
       console.log(`${colors.bold}${colors.red}================================================================${colors.reset}`);
       console.log(`${colors.bold}${colors.red} ❌ QUALITY GATE FALLÓ EN LA ETAPA [${i + 1}/${stages.length}]: ${stage.title}${colors.reset}`);
       console.log(`${colors.yellow} ⚠️  DESPLIEGUE ABORTADO: Corrige los errores anteriores antes de pasar a producción.${colors.reset}`);
+      if (stage.cwd === 'frontend') {
+        console.log(`${colors.gray} Si el error es EPERM/EBUSY en .next, detén "npm run dev" o "npm run start" del frontend y reintenta.${colors.reset}`);
+      }
       console.log(`${colors.gray} Tiempo transcurrido hasta el fallo: ${totalElapsed}s${colors.reset}`);
       console.log(`${colors.bold}${colors.red}================================================================${colors.reset}\n`);
       process.exit(1);

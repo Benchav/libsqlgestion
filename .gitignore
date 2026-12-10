@@ -24,10 +24,13 @@ dist/
 backend/dist/
 .next/
 frontend/.next/
+.ci-export-worker/
 *.tsbuildinfo
 
 # Logs and temporary files
 *.log
+*.pyc
+__pycache__/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

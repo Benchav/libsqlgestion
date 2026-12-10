@@ -12,6 +12,7 @@ import { getOffsiteBackupService } from './application/offsite/OffsiteBackupServ
 import { ConnectionPool } from './infrastructure/db/ConnectionPool';
 import { LibsqlNamespaceService } from './infrastructure/libsql/LibsqlNamespaceService';
 import { SnapshotScheduler } from './application/snapshots/SnapshotScheduler';
+import { getDatabaseExportService } from './application/exports/DatabaseExportService';
 import { RuntimeHealthMonitor } from './application/databases/RuntimeHealthMonitor';
 import { analyticsCollector } from './application/analytics/AnalyticsCollector';
 import { StorageSampler } from './application/analytics/StorageSampler';
@@ -74,6 +75,9 @@ const start = async () => {
     console.warn('[main] Could not start snapshot scheduler:', error?.message || error);
   }
 
+  const databaseExportService = getDatabaseExportService();
+  databaseExportService.start();
+
   const offsiteBackupService = getOffsiteBackupService();
   try {
     await offsiteBackupService.start();
@@ -100,6 +104,7 @@ const start = async () => {
       await analyticsCollector.stop();
       await offsiteBackupService.stop();
       await snapshotScheduler.stop();
+      databaseExportService.stop();
       await runtimeHealthMonitor.stop();
       const pool = ConnectionPool.getInstance();
       console.log(`Closing ${pool.size} pooled database connection(s)...`);

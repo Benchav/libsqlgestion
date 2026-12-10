@@ -5,6 +5,7 @@ on:
     branches:
       - installproyect
       - main
+      - 'feat/**'
   pull_request:
 
 jobs:
@@ -72,8 +73,9 @@ jobs:
           bash -n deploy/scripts/restore.sh
           bash -n deploy/scripts/upgrade.sh
           bash -n deploy/scripts/wait-for-health.sh
+          bash -n deploy/export/export-postgres.sh
       - name: ShellCheck
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck
-          shellcheck -S warning -x install.sh deploy/scripts/*.sh
+          shellcheck -S warning -x install.sh deploy/scripts/*.sh deploy/export/*.sh

@@ -33,6 +33,7 @@ deploy/coolify/wildcard-tls.md             Wildcard TLS guide
 deploy/standalone/README.md                Standalone guide
 deploy/scripts/                            Backup, restore, upgrade, health
 deploy/systemd/                            Daily backup timer
+deploy/export/                             Validated PostgreSQL export tool
 ```
 
 ## Existing production

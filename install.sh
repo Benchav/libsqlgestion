@@ -408,7 +408,11 @@ info "Validating Compose configuration..."
 "${COMPOSE[@]}" config >/dev/null
 
 info "Building and starting the stack..."
-"${COMPOSE[@]}" up -d --build
+if ! "${COMPOSE[@]}" up -d --build; then
+  warn "Compose startup failed. Recent logs:"
+  "${COMPOSE[@]}" logs --tail=120 2>/dev/null || true
+  die "Could not start the stack."
+fi
 
 wait_for_service() {
   local service="$1"

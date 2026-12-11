@@ -357,6 +357,10 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
   const readySqlite = sqliteJob?.status === 'ready' ? sqliteJob : null;
   const readyPostgres = postgresJob?.status === 'ready' ? postgresJob : null;
   const statusVisible = Boolean(error || notice || failedJob || readySqlite || readyPostgres);
+  // PostgreSQL is an optional, separately deployed worker. Keep the panel
+  // focused on SQLite when it is not configured, while still showing any job
+  // that was already created so its artifacts remain reachable.
+  const showPostgresSection = postgresEnabled || Boolean(postgresJob);
 
   let buttonLabel = 'Download';
   if (starting === 'sqlite') buttonLabel = 'Starting SQLite...';
@@ -492,7 +496,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
             )}
           </div>
 
-          <div className="border-t border-zinc-800 px-4 pb-2 pt-3">
+          <div className={`border-t border-zinc-800 px-4 pb-2 pt-3${showPostgresSection ? '' : ' hidden'}`}>
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">PostgreSQL logical dump</p>
               {postgresJob?.status === 'ready' && (

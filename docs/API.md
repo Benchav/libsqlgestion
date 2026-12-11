@@ -263,54 +263,67 @@ sidecars. Requires `databases.read` and project access.
 
 ### `GET /databases/:id/download`
 
-Downloads a **consistent SQLite snapshot**, not the live file. Local SQLite
-databases are copied with `VACUUM INTO`; managed libSQL databases use the
-engine `/dump` endpoint and a verified replay. The temporary snapshot is removed
-after the response stream closes. Requires `databases.read`, project access and
-`blockReads=false`.
+Deprecated synchronous endpoint. It now returns `202` with
+`code: "ASYNC_DOWNLOAD_REQUIRED"` instead of blocking while a libSQL dump is
+materialized. Use `POST /databases/:id/exports` with `format: "sqlite"` and
+download the ready job.
 
 ### `GET /databases/:id/export-capabilities`
 
 Reports whether the feature-flagged PostgreSQL export is configured and whether
 the isolated worker is healthy. SQLite download remains available regardless.
+SQLite downloads are asynchronous and reusable for
+`SQLITE_DOWNLOAD_RETENTION_MINUTES` (default 60 minutes).
 
 ### `POST /databases/:id/exports`
 
-Starts an asynchronous PostgreSQL export. Requires `databases.read`, project
-access and `blockReads=false`.
+Starts an asynchronous export job. Requires `databases.read`, project access and
+`blockReads=false`.
+
+```json
+{ "format": "sqlite" }
+```
 
 ```json
 { "format": "postgresql" }
 ```
 
-Returns `202` with an export job. Only one active PostgreSQL export per database
-is allowed. If the feature flag is off, returns `503`. If the worker is
-unavailable, the job fails without affecting SQLite downloads.
+SQLite returns `202` immediately and prepares a consistent snapshot in the
+background. Local SQLite uses `VACUUM INTO`; managed libSQL uses the engine
+`/dump` endpoint and a verified replay. The job reports progress phases
+(`snapshot`, `dump`, `replay`, `verify`) and becomes `ready` with a reusable
+`.db` artifact.
+
+PostgreSQL returns `202` only when `POSTGRES_EXPORT_ENABLED=true` and the worker
+is configured. If the flag is off, returns `503`. Only one active export or
+download per database is allowed.
 
 ### `GET /databases/:id/exports`
 
-Lists the 20 most recent export jobs for the database. Status values are
-`queued`, `preparing`, `uploading`, `converting`, `validating`, `ready`,
-`failed` and `expired`.
+Lists the 20 most recent jobs for the database. Status values are `queued`,
+`preparing`, `uploading`, `converting`, `validating`, `ready`, `failed` and
+`expired`. SQLite progress is exposed through `phase`.
 
 ### `GET /databases/:id/exports/:exportId`
 
-Returns one export job. `ready` jobs expose `downloadFormats` and warnings from
-the validation manifest. Worker job IDs and tokens are never returned.
+Returns one export job. `ready` jobs expose `downloadFormats`. Worker job IDs,
+local file paths and tokens are never returned.
 
 ### `GET /databases/:id/exports/:exportId/download`
 
-Downloads a validated artifact after the job is `ready`:
+Downloads an artifact after the job is `ready`:
 
 ```text
-?format=sql       plain SQL dump
-?format=dump      custom-format pg_dump archive
-?format=manifest  validation manifest and unsupported objects
+?format=db        prepared SQLite snapshot (SQLite jobs)
+?format=sql       plain SQL dump (PostgreSQL jobs)
+?format=dump      custom-format pg_dump archive (PostgreSQL jobs)
+?format=manifest  validation manifest and unsupported objects (PostgreSQL jobs)
 ```
 
-The backend proxies the file from the isolated worker. The worker is never
-published directly. Dumps expire according to
-`POSTGRES_EXPORT_RETENTION_HOURS` (default 24 hours).
+Prepared SQLite snapshots are local temporary files and expire after
+`SQLITE_DOWNLOAD_RETENTION_MINUTES`. PostgreSQL artifacts are proxied from the
+isolated worker and expire according to `POSTGRES_EXPORT_RETENTION_HOURS`
+(default 24 hours).
 
 ### `PATCH /databases/:id/protection`
 

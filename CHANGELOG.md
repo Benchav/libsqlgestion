@@ -27,6 +27,7 @@ All notable changes to LibSQLite are documented here.
 - Updated the root README to distinguish Coolify production from new-server installation.
 - Added a `.gitignore` exception for deployment env examples.
 - Database downloads now use a verified snapshot and clean up temporary files after streaming.
+- SQLite downloads are now asynchronous jobs with phase progress, a reusable prepared `.db`, and no browser-blocking dump/replay request.
 - `npm test` and `npm run build` now share a workspace preflight that catches missing dependencies, broken native modules and a local Next server holding `.next`.
 - Removed the Node 24 `shell: true` deprecation noise from the test runner on Windows.
 - `test:urls` now uses the project's `sqlite3` driver instead of the Node 24-only `node:sqlite` module, so the root quality gate works on Node 20 (CI) and newer Node.

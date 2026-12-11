@@ -16,6 +16,7 @@ process.env.POSTGRES_EXPORT_ENABLED = 'false';
 process.env.POSTGRES_EXPORT_STAGING_DIR = exportRoot;
 process.env.POSTGRES_EXPORT_WORKER_URL = 'http://127.0.0.1:1';
 process.env.POSTGRES_EXPORT_WORKER_TOKEN = 'x'.repeat(32);
+process.env.SQLITE_DOWNLOAD_RETENTION_MINUTES = '60';
 process.env.MASTER_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 process.env.DOCKER_SOCKET_PATH = path.join(tempDir, 'missing-docker.sock');
 process.env.LIBSQL_REQUIRE_PRIMARY = 'false';
@@ -34,7 +35,6 @@ const { DatabaseService } = require('../dist/application/databases/DatabaseServi
 const { SnapshotService } = require('../dist/application/snapshots/SnapshotService');
 const { DatabaseExportService, resetDatabaseExportServiceForTests } = require('../dist/application/exports/DatabaseExportService');
 const { SqliteClient } = require('../dist/infrastructure/sqlite/SqliteClient');
-const { Database } = require('../dist/domain/entities/Database');
 const { User } = require('../dist/domain/entities/User');
 
 const STUB_JOB_ID = '11111111-1111-4111-8111-111111111111';
@@ -128,6 +128,38 @@ function startStubWorker() {
   });
 }
 
+function exportConfig(workerUrl = 'http://127.0.0.1:1') {
+  return {
+    enabled: true,
+    workerUrl,
+    workerToken: STUB_TOKEN,
+    stagingDir: exportRoot,
+    retentionHours: 1,
+    sqliteDownloadRetentionMinutes: 60,
+    maxSourceBytes: 10 * 1024 * 1024,
+    pollIntervalMs: 50,
+    jobTimeoutMs: 10_000,
+    healthCacheMs: 1000,
+  };
+}
+
+async function waitForExport(app, databaseId, exportId, cookie) {
+  const deadline = Date.now() + 8000;
+  let current;
+  while (Date.now() < deadline) {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/databases/${databaseId}/exports/${exportId}`,
+      headers: { cookie },
+    });
+    assert.equal(res.statusCode, 200);
+    current = JSON.parse(res.payload).export;
+    if (['ready', 'failed', 'expired'].includes(current.status)) return current;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return current;
+}
+
 test.describe('Database downloads and PostgreSQL exports', () => {
   let app;
   let databaseService;
@@ -211,6 +243,7 @@ test.describe('Database downloads and PostgreSQL exports', () => {
     const payload = JSON.parse(res.payload);
     assert.equal(payload.sqlite.enabled, true);
     assert.equal(payload.sqlite.consistentSnapshot, true);
+    assert.equal(payload.sqlite.asynchronous, true);
     assert.equal(payload.postgresql.enabled, false);
     assert.match(payload.postgresql.reason, /POSTGRES_EXPORT_ENABLED=false/);
   });
@@ -226,34 +259,71 @@ test.describe('Database downloads and PostgreSQL exports', () => {
     assert.match(JSON.parse(res.payload).error, /disabled/i);
   });
 
-  test('downloads a consistent SQLite snapshot and removes the temporary file', async () => {
+  test('legacy synchronous download endpoint no longer blocks the request', async () => {
     const res = await app.inject({
       method: 'GET',
       url: `/api/v1/databases/${apiDatabaseId}/download`,
       headers: { cookie: cookieHeader },
     });
-    assert.equal(res.statusCode, 200);
-    assert.match(String(res.headers['content-type']), /sqlite3/);
-    assert.match(String(res.headers['content-disposition']), /exports-db\.db/);
-    assert.equal(res.rawPayload.subarray(0, 16).toString('utf8'), 'SQLite format 3\u0000');
+    assert.equal(res.statusCode, 202);
+    assert.equal(JSON.parse(res.payload).code, 'ASYNC_DOWNLOAD_REQUIRED');
+  });
 
-    const downloaded = path.join(tempDir, 'downloaded.db');
-    fs.writeFileSync(downloaded, res.rawPayload);
+  test('prepares and downloads a consistent SQLite snapshot asynchronously', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/databases/${apiDatabaseId}/exports`,
+      headers: { cookie: cookieHeader, 'x-csrf-token-v2': csrfToken },
+      payload: { format: 'sqlite' },
+    });
+    assert.equal(createRes.statusCode, 202);
+    const created = JSON.parse(createRes.payload).export;
+    assert.equal(created.format, 'sqlite');
+    assert.ok(['queued', 'preparing', 'ready'].includes(created.status));
+
+    const current = await waitForExport(app, apiDatabaseId, created.id, cookieHeader);
+    assert.equal(current.status, 'ready', current.errorMessage || '');
+    assert.equal(current.format, 'sqlite');
+    assert.equal(current.phase, 'ready');
+    assert.deepEqual(current.downloadFormats, ['db']);
+    assert.equal(current.sourceBytes > 0, true);
+
+    const downloadRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/databases/${apiDatabaseId}/exports/${created.id}/download?format=db`,
+      headers: { cookie: cookieHeader },
+    });
+    assert.equal(downloadRes.statusCode, 200);
+    assert.match(String(downloadRes.headers['content-type']), /sqlite3/);
+    assert.match(String(downloadRes.headers['content-disposition']), /exports-db\.db/);
+    assert.equal(downloadRes.rawPayload.subarray(0, 16).toString('utf8'), 'SQLite format 3\u0000');
+
+    const downloaded = path.join(tempDir, 'downloaded-async.db');
+    fs.writeFileSync(downloaded, downloadRes.rawPayload);
     const client = new SqliteClient(downloaded);
     const rows = await client.all('SELECT name FROM items ORDER BY name');
     await client.close();
     assert.deepEqual(rows.map((row) => row.name), ['alpha', 'beta']);
 
-    const leftovers = fs.readdirSync(exportRoot).filter((name) => name.endsWith('.db'));
-    assert.deepEqual(leftovers, []);
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/databases/${apiDatabaseId}/exports`,
+      headers: { cookie: cookieHeader },
+    });
+    assert.equal(listRes.statusCode, 200);
+    assert.ok(JSON.parse(listRes.payload).exports.some((entry) => entry.id === created.id));
   });
 
-  test('creates a disposable export snapshot without touching the source', async () => {
+  test('creates a disposable export snapshot with phase callbacks', async () => {
     const service = new SnapshotService();
-    const snapshot = await service.createExportSnapshot(apiDatabaseId, exportRoot);
+    const phases = [];
+    const snapshot = await service.createExportSnapshot(apiDatabaseId, exportRoot, {
+      onPhase: (phase) => { phases.push(phase); },
+    });
     assert.ok(snapshot.filePath.endsWith('.db'));
     assert.equal(snapshot.checksumSha256.length, 64);
     assert.equal(snapshot.sizeBytes > 0, true);
+    assert.ok(phases.includes('snapshot'));
 
     const client = new SqliteClient(snapshot.filePath);
     const count = await client.all('SELECT COUNT(*) AS count FROM items');
@@ -265,20 +335,9 @@ test.describe('Database downloads and PostgreSQL exports', () => {
     await fs.promises.rm(`${snapshot.filePath}-shm`, { force: true });
   });
 
-  test('runs the background export against a worker and exposes its download', async () => {
+  test('runs the background PostgreSQL export against a worker and exposes its download', async () => {
     stub = await startStubWorker();
-    const config = {
-      enabled: true,
-      workerUrl: stub.url,
-      workerToken: STUB_TOKEN,
-      stagingDir: exportRoot,
-      retentionHours: 1,
-      maxSourceBytes: 10 * 1024 * 1024,
-      pollIntervalMs: 50,
-      jobTimeoutMs: 10_000,
-      healthCacheMs: 1000,
-    };
-    const service = new DatabaseExportService(config);
+    const service = new DatabaseExportService(exportConfig(stub.url));
     try {
       const capabilities = await service.getCapabilities();
       assert.equal(capabilities.postgresql.enabled, true);
@@ -307,9 +366,6 @@ test.describe('Database downloads and PostgreSQL exports', () => {
       assert.equal(download.fileName, `${apiDatabaseName}.postgres.sql`);
       assert.match(await download.response.text(), /SELECT 1/);
       assert.equal(stub.state.downloads, 1);
-
-      const leftovers = fs.readdirSync(exportRoot).filter((name) => name.endsWith('.db'));
-      assert.deepEqual(leftovers, []);
     } finally {
       service.stop();
     }
@@ -317,18 +373,7 @@ test.describe('Database downloads and PostgreSQL exports', () => {
 
   test('rejects a second active export for the same database', async () => {
     stub = stub || await startStubWorker();
-    const config = {
-      enabled: true,
-      workerUrl: stub.url,
-      workerToken: STUB_TOKEN,
-      stagingDir: exportRoot,
-      retentionHours: 1,
-      maxSourceBytes: 10 * 1024 * 1024,
-      pollIntervalMs: 50,
-      jobTimeoutMs: 10_000,
-      healthCacheMs: 1000,
-    };
-    const service = new DatabaseExportService(config);
+    const service = new DatabaseExportService(exportConfig(stub.url));
     const first = await service.createExport(apiDatabaseId, { actorId: userId });
     await assert.rejects(
       () => service.createExport(apiDatabaseId, { actorId: userId }),

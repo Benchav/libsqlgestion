@@ -94,6 +94,12 @@ type SourcePragmas = {
   autoVacuum?: number;
 };
 
+export type ExportSnapshotPhase = 'snapshot' | 'dump' | 'replay' | 'verify';
+
+type CreateExportSnapshotOptions = {
+  onPhase?: (phase: ExportSnapshotPhase) => void | Promise<void>;
+};
+
 function normalizeSnapshotPath(value: string) {
   return path.normalize(path.resolve(value));
 }
@@ -206,7 +212,11 @@ export class SnapshotService {
    * The caller owns the returned file and must remove it (and its sidecars)
    * when the export/download finishes.
    */
-  async createExportSnapshot(databaseId: string, directory: string): Promise<{
+  async createExportSnapshot(
+    databaseId: string,
+    directory: string,
+    options: CreateExportSnapshotOptions = {},
+  ): Promise<{
     filePath: string;
     fileName: string;
     sizeBytes: number;
@@ -243,6 +253,7 @@ export class SnapshotService {
             mode: 'sqlite',
             snapshotId: exportId,
             primaryPath: filePath,
+            onPhase: options.onPhase,
           });
           // createLibsqlSnapshotFile falls back to the raw SQL dump when the
           // replay cannot be materialized. A PostgreSQL exporter needs a real
@@ -256,6 +267,7 @@ export class SnapshotService {
           }
           return libsqlArtifact;
         }
+        await options.onPhase?.('snapshot');
         return await this.createSqliteSnapshotFile(sourcePath as string, tempPath, filePath);
       } catch (error) {
         await this.removeFileAndSidecars(filePath);
@@ -645,9 +657,14 @@ export class SnapshotService {
 
   private async createLibsqlSnapshotFile(
     database: Database,
-    options: { mode: LibsqlArtifactMode; snapshotId: string; primaryPath: string },
+    options: {
+      mode: LibsqlArtifactMode;
+      snapshotId: string;
+      primaryPath: string;
+      onPhase?: (phase: ExportSnapshotPhase) => void | Promise<void>;
+    },
   ): Promise<SnapshotArtifactResult> {
-    const { mode, snapshotId, primaryPath } = options;
+    const { mode, snapshotId, primaryPath, onPhase } = options;
     const directory = path.dirname(primaryPath);
     const tempDumpPath = path.join(directory, `.tmp-${snapshotId}.sql`);
     const tempDbPath = path.join(directory, `.tmp-${snapshotId}.db`);
@@ -684,6 +701,7 @@ export class SnapshotService {
     }
 
     try {
+      await onPhase?.('dump');
       await fetchLibsqlDump(database, token, tempDumpPath);
       const validation = await validateLibsqlDump(tempDumpPath);
       // The dump itself plus the reconstructed database need space. A full
@@ -696,6 +714,7 @@ export class SnapshotService {
       if (mode === 'dump') {
         if (verifyReplay) {
           try {
+            await onPhase?.('replay');
             await replaySqlDumpToSqlite(tempDumpPath, tempDbPath);
           } finally {
             await this.removeFileAndSidecars(tempDbPath);
@@ -703,6 +722,7 @@ export class SnapshotService {
         }
 
         await this.finalizeDump(tempDumpPath, primaryPath);
+        await onPhase?.('verify');
         const stat = await fs.promises.stat(primaryPath);
         return {
           sizeBytes: stat.size,
@@ -721,6 +741,7 @@ export class SnapshotService {
       // what produces the downloadable SQLite file and verifies it now.
       const sourcePragmas = await this.captureLibsqlSourcePragmas(database, token);
       try {
+        await onPhase?.('replay');
         await replaySqlDumpToSqlite(tempDumpPath, tempDbPath, sourcePragmas);
       } catch (error: any) {
         await this.removeFileAndSidecars(tempDbPath);
@@ -754,6 +775,7 @@ export class SnapshotService {
       await this.removeSidecars(tempDbPath);
       await fs.promises.rename(tempDbPath, finalDbPath);
       await this.removeSidecars(finalDbPath);
+      await onPhase?.('verify');
 
       let dumpStat: fs.Stats | undefined;
       let dumpChecksum: string | undefined;

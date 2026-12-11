@@ -81,11 +81,11 @@ export const snapshotDownloadQuerySchema = z.object({
 });
 
 export const createDatabaseExportSchema = z.object({
-  format: z.literal('postgresql').optional(),
+  format: z.enum(['postgresql', 'sqlite']).optional(),
 });
 
 export const databaseExportDownloadQuerySchema = z.object({
-  format: z.enum(['sql', 'dump', 'manifest']),
+  format: z.enum(['db', 'sql', 'dump', 'manifest']),
 });
 
 export const snapshotPolicySchema = z.object({

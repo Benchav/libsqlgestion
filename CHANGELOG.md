@@ -28,6 +28,9 @@ All notable changes to LibSQLite are documented here.
 - Added a `.gitignore` exception for deployment env examples.
 - Database downloads now use a verified snapshot and clean up temporary files after streaming.
 - SQLite downloads are now asynchronous jobs with phase progress, a reusable prepared `.db`, and no browser-blocking dump/replay request.
+- Managed libSQL downloads and PostgreSQL export snapshots now use a read-only local `VACUUM INTO` backup when the runtime file is mounted, avoiding the multi-minute engine dump/replay path. The logical dump remains a fallback for unmounted or remote runtimes.
+- SQLite downloads and PostgreSQL exports now run in independent lanes: one active job per database and format, separate concurrency slots, and independent UI polling. A slow or failed PostgreSQL export cannot block or break a SQLite download.
+- Added a hard watchdog for stalled SQLite preparation jobs and documented `SNAPSHOT_FAST_EXPORT_CONCURRENCY` and `SQLITE_DOWNLOAD_JOB_TIMEOUT_MS`.
 - `npm test` and `npm run build` now share a workspace preflight that catches missing dependencies, broken native modules and a local Next server holding `.next`.
 - Removed the Node 24 `shell: true` deprecation noise from the test runner on Windows.
 - `test:urls` now uses the project's `sqlite3` driver instead of the Node 24-only `node:sqlite` module, so the root quality gate works on Node 20 (CI) and newer Node.

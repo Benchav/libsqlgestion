@@ -289,14 +289,20 @@ Starts an asynchronous export job. Requires `databases.read`, project access and
 ```
 
 SQLite returns `202` immediately and prepares a consistent snapshot in the
-background. Local SQLite uses `VACUUM INTO`; managed libSQL uses the engine
-`/dump` endpoint and a verified replay. The job reports progress phases
-(`snapshot`, `dump`, `replay`, `verify`) and becomes `ready` with a reusable
-`.db` artifact.
+background. Local SQLite and managed libSQL primaries whose database file is
+mounted in the backend use a read-only `VACUUM INTO` backup, so a download does
+not wait for a logical dump. The engine `/dump` endpoint plus verified replay
+remains a fallback when the file is not locally accessible. The job reports
+progress phases (`snapshot`, `dump`, `replay`, `verify`) and becomes `ready`
+with a reusable `.db` artifact.
 
 PostgreSQL returns `202` only when `POSTGRES_EXPORT_ENABLED=true` and the worker
-is configured. If the flag is off, returns `503`. Only one active export or
-download per database is allowed.
+is configured. If the flag is off, returns `503`.
+
+SQLite downloads and PostgreSQL exports use independent lanes: at most one
+active job per database **and format** is allowed, so a long PostgreSQL export
+never rejects a SQLite download and vice versa. A failure in the PostgreSQL
+worker never affects the SQLite lane.
 
 ### `GET /databases/:id/exports`
 

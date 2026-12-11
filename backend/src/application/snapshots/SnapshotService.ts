@@ -13,7 +13,12 @@ import { randomToken } from '../../infrastructure/security/tokens';
 import { ensureSubdomain } from '../../infrastructure/security/slug';
 import { SqliteClient } from '../../infrastructure/sqlite/SqliteClient';
 import { SqliteStorageService } from '../../infrastructure/storage/SqliteStorageService';
-import { resolveEffectiveDatabaseType, getRuntimeConnectionUrl } from '../databases/database-runtime';
+import {
+  EffectiveDatabaseType,
+  getRuntimeConnectionUrl,
+  getRuntimeProvider,
+  resolveEffectiveDatabaseType,
+} from '../databases/database-runtime';
 import { resolveLocalDatabasePath } from '../databases/local-database-path';
 import { createLibsqlClient } from '../../infrastructure/libsql/LibsqlClient';
 import {
@@ -139,6 +144,14 @@ const snapshotRuntimeState = {
   activeRestorePaths: new Set<string>(),
 };
 
+// Read-only local SQLite backups are cheap enough to run alongside scheduled
+// snapshots. Keeping a separate semaphore means a multi-minute libSQL dump
+// cannot delay a user-visible SQLite download or PostgreSQL export snapshot.
+const fastExportRuntimeState = {
+  activeRuns: 0,
+  waiters: [] as Array<() => void>,
+};
+
 function httpError(statusCode: number, message: string) {
   const error: any = new Error(message);
   error.statusCode = statusCode;
@@ -159,6 +172,15 @@ async function fileSha256(filePath: string) {
     hash.update(chunk as Buffer);
   }
   return hash.digest('hex');
+}
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableSqliteError(error: any) {
+  const code = String(error?.code || '');
+  return code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED';
 }
 
 export class SnapshotService {
@@ -199,9 +221,83 @@ export class SnapshotService {
     }
   }
 
+  private async acquireFastExportSlot() {
+    const maxConcurrent = Math.max(1, getSnapshotConfig().fastExportConcurrency);
+    if (fastExportRuntimeState.activeRuns < maxConcurrent) {
+      fastExportRuntimeState.activeRuns += 1;
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      fastExportRuntimeState.waiters.push(resolve);
+    });
+  }
+
+  private releaseFastExportSlot() {
+    const next = fastExportRuntimeState.waiters.shift();
+    if (next) {
+      // Transfer the slot directly to the next waiter.
+      next();
+      return;
+    }
+    fastExportRuntimeState.activeRuns = Math.max(0, fastExportRuntimeState.activeRuns - 1);
+  }
+
+  private async runFastExport<T>(job: () => Promise<T>): Promise<T> {
+    await this.acquireFastExportSlot();
+    try {
+      return await job();
+    } finally {
+      this.releaseFastExportSlot();
+    }
+  }
+
   supportsDatabase(database: Pick<Database, 'type' | 'url' | 'metadata'>) {
     const effectiveType = resolveEffectiveDatabaseType(database);
     return effectiveType === 'sqlite' || effectiveType === 'libsql';
+  }
+
+  /**
+   * Resolves the on-disk SQLite file for a managed database. The dedicated
+   * libSQL runtime and the shared namespace both bind-mount their database
+   * files into the backend container, so a read-only SQLite backup is possible
+   * without asking sqld for a logical dump.
+   *
+   * Only canonical, panel-managed paths are accepted; metadata is never used
+   * directly as an arbitrary filesystem path.
+   */
+  private async resolveFastExportSource(
+    database: Database,
+    effectiveType: EffectiveDatabaseType,
+    localSourcePath: string | null,
+  ): Promise<string | null> {
+    if (effectiveType === 'sqlite') {
+      return localSourcePath;
+    }
+    if (effectiveType !== 'libsql') {
+      return null;
+    }
+
+    const provider = getRuntimeProvider(database);
+    let candidate: string | null = null;
+    if (provider === 'docker-libsql') {
+      candidate = this.storageService.managedDatabasePath(database.project.id, database.id, 'libsql');
+    } else if (provider === 'sqld-namespace' && database.subdomain) {
+      candidate = this.storageService.namespaceDatabasePath(database.subdomain);
+    }
+
+    if (!candidate) return null;
+
+    try {
+      const stat = await fs.promises.stat(candidate);
+      if (stat.isFile() && stat.size > 0) {
+        return path.resolve(candidate);
+      }
+    } catch {
+      // The runtime may not be provisioned, or the shared namespace may be
+      // stored outside this backend. Fall back to the logical dump path.
+    }
+    return null;
   }
 
   /**
@@ -243,12 +339,44 @@ export class SnapshotService {
     const exportId = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
     const filePath = path.join(exportDir, `export-${exportId}.db`);
     const tempPath = path.join(exportDir, `.tmp-export-${exportId}.db`);
+    const fastSource = await this.resolveFastExportSource(database, effectiveType, sourcePath);
 
-    const artifact = await this.runExclusive(async () => {
+    const cleanupExportFiles = async () => {
       await this.removeFileAndSidecars(filePath);
       await this.removeFileAndSidecars(tempPath);
+      await this.removeFileAndSidecars(filePath.replace(/\.db$/i, '.sql'));
+    };
+
+    let artifact: SnapshotArtifactResult;
+    if (fastSource) {
       try {
-        if (effectiveType === 'libsql') {
+        artifact = await this.runFastExport(async () => {
+          await cleanupExportFiles();
+          await options.onPhase?.('snapshot');
+          return await this.createSqliteSnapshotFile(
+            fastSource,
+            tempPath,
+            filePath,
+            { sourceReadOnly: true },
+          );
+        });
+        console.log(
+          `[snapshots] fast local SQLite backup for ${database.id} (${database.name}): ` +
+          `${artifact.sizeBytes} bytes`,
+        );
+      } catch (error: any) {
+        await cleanupExportFiles();
+        if (effectiveType !== 'libsql') throw error;
+
+        // The local file may be unreadable, locked by a checkpoint, or on a
+        // filesystem this backend cannot read. Keep the logical dump fallback
+        // so the download still succeeds; it is slower but consistent.
+        console.warn(
+          `[snapshots] local SQLite backup failed for ${database.id}; ` +
+          `falling back to libSQL dump: ${error?.message || error}`,
+        );
+        artifact = await this.runExclusive(async () => {
+          await cleanupExportFiles();
           const libsqlArtifact = await this.createLibsqlSnapshotFile(database, {
             mode: 'sqlite',
             snapshotId: exportId,
@@ -266,16 +394,42 @@ export class SnapshotService {
             );
           }
           return libsqlArtifact;
-        }
-        await options.onPhase?.('snapshot');
-        return await this.createSqliteSnapshotFile(sourcePath as string, tempPath, filePath);
-      } catch (error) {
-        await this.removeFileAndSidecars(filePath);
-        await this.removeFileAndSidecars(tempPath);
-        await this.removeFileAndSidecars(filePath.replace(/\.db$/i, '.sql'));
-        throw error;
+        });
       }
-    });
+    } else {
+      artifact = await this.runExclusive(async () => {
+        await cleanupExportFiles();
+        try {
+          if (effectiveType === 'libsql') {
+            const libsqlArtifact = await this.createLibsqlSnapshotFile(database, {
+              mode: 'sqlite',
+              snapshotId: exportId,
+              primaryPath: filePath,
+              onPhase: options.onPhase,
+            });
+            // See above: a PostgreSQL exporter needs a real SQLite file.
+            if (!/\.db$/i.test(libsqlArtifact.filePath)) {
+              await this.removeFileAndSidecars(libsqlArtifact.filePath);
+              throw httpError(
+                500,
+                'the libSQL dump could not be materialized as a verified SQLite file for export',
+              );
+            }
+            return libsqlArtifact;
+          }
+          await options.onPhase?.('snapshot');
+          return await this.createSqliteSnapshotFile(
+            sourcePath as string,
+            tempPath,
+            filePath,
+            { sourceReadOnly: true },
+          );
+        } catch (error) {
+          await cleanupExportFiles();
+          throw error;
+        }
+      });
+    }
 
     await fs.promises.chmod(artifact.filePath, 0o600).catch(() => undefined);
     return {
@@ -619,17 +773,30 @@ export class SnapshotService {
     sourcePath: string,
     tempPath: string,
     filePath: string,
+    options: { sourceReadOnly?: boolean } = {},
   ): Promise<SnapshotArtifactResult> {
     await this.assertDiskSpace(sourcePath, path.dirname(filePath));
-    await this.removeFileAndSidecars(tempPath);
 
-    const client = new SqliteClient(sourcePath);
-    try {
-      await client.exec('PRAGMA busy_timeout = 30000;');
-      await client.exec(`VACUUM INTO '${quoteSqlite(tempPath)}';`);
-    } finally {
-      await client.close();
+    let lastError: any;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await this.removeFileAndSidecars(tempPath);
+      const client = new SqliteClient(sourcePath, {
+        readonly: options.sourceReadOnly === true,
+      });
+      try {
+        await client.exec('PRAGMA busy_timeout = 30000;');
+        await client.exec(`VACUUM INTO '${quoteSqlite(tempPath)}';`);
+        lastError = undefined;
+      } catch (error: any) {
+        lastError = error;
+      } finally {
+        await client.close();
+      }
+      if (!lastError) break;
+      if (attempt >= 3 || !isRetryableSqliteError(lastError)) throw lastError;
+      await sleep(500 * attempt);
     }
+    if (lastError) throw lastError;
 
     const verification = new SqliteClient(tempPath);
     try {

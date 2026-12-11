@@ -871,6 +871,111 @@ test.describe('Snapshots and restore points', () => {
     }
   });
 
+  test('uses a read-only local SQLite backup for managed libSQL exports', async () => {
+    const database = await createLibsqlDatabase('libsql-local-fast');
+    const managedPath = path.join(
+      storageRoot,
+      'projects',
+      sourceProject.id,
+      'databases',
+      database.id,
+      'dbs',
+      'default',
+      'data',
+    );
+    fs.mkdirSync(path.dirname(managedPath), { recursive: true });
+    const live = new SqliteClient(managedPath);
+    await live.exec(`
+      PRAGMA user_version = 77;
+      CREATE TABLE fast_items (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+      INSERT INTO fast_items (name) VALUES ('alpha'), ('beta');
+    `);
+    await live.close();
+
+    const exportDirectory = path.join(snapshotRoot, 'fast-local-export');
+    fs.mkdirSync(exportDirectory, { recursive: true });
+    const originalFetch = libsqlDumpModule.fetchLibsqlDump;
+    let dumpCalls = 0;
+    libsqlDumpModule.fetchLibsqlDump = async () => {
+      dumpCalls += 1;
+      throw new Error('dump endpoint must not be used for a local managed primary');
+    };
+
+    try {
+      const phases = [];
+      const artifact = await snapshotService.createExportSnapshot(database.id, exportDirectory, {
+        onPhase: (phase) => { phases.push(phase); },
+      });
+
+      assert.equal(dumpCalls, 0);
+      assert.deepEqual(phases, ['snapshot']);
+      assert.match(artifact.filePath, /\.db$/);
+      assert.equal(artifact.metadata.format, 'sqlite');
+
+      const backup = new SqliteClient(artifact.filePath, { readonly: true });
+      try {
+        const rows = await backup.all('SELECT name FROM fast_items ORDER BY name');
+        assert.deepEqual(rows.map((row) => row.name), ['alpha', 'beta']);
+        const version = await backup.get('PRAGMA user_version');
+        assert.equal(Number(version.user_version), 77);
+      } finally {
+        await backup.close();
+      }
+
+      // The live source remains readable and is genuinely opened read-only.
+      const sourceCheck = new SqliteClient(managedPath, { readonly: true });
+      try {
+        const count = await sourceCheck.get('SELECT COUNT(*) AS count FROM fast_items');
+        assert.equal(Number(count.count), 2);
+        await assert.rejects(
+          () => sourceCheck.run('CREATE TABLE should_not_be_created (id INTEGER)'),
+          /read.?only/i,
+        );
+      } finally {
+        await sourceCheck.close();
+      }
+
+      await fs.promises.rm(artifact.filePath, { force: true });
+      await AppDataSource.getRepository(Database).remove(database);
+    } finally {
+      libsqlDumpModule.fetchLibsqlDump = originalFetch;
+      await AppDataSource.getRepository(Database).delete(database.id).catch(() => undefined);
+      fs.rmSync(managedPath, { force: true });
+      fs.rmSync(`${managedPath}-wal`, { force: true });
+      fs.rmSync(`${managedPath}-shm`, { force: true });
+      fs.rmSync(exportDirectory, { recursive: true, force: true });
+    }
+  });
+
+  test('does not wait for the global snapshot slot when a local file is available', async () => {
+    const exportDirectory = path.join(snapshotRoot, 'fast-slot-export');
+    fs.mkdirSync(exportDirectory, { recursive: true });
+
+    let releaseBlocker;
+    let signalStarted;
+    const blockerStarted = new Promise((resolve) => { signalStarted = resolve; });
+    const blockerReleased = new Promise((resolve) => { releaseBlocker = resolve; });
+    // Private at compile time, but this test deliberately occupies the global
+    // snapshot slot to prove that the local read-only backup has its own lane.
+    const blocker = snapshotService.runExclusive(async () => {
+      signalStarted();
+      await blockerReleased;
+    });
+
+    try {
+      await blockerStarted;
+      const artifact = await snapshotService.createExportSnapshot(apiDatabaseId, exportDirectory, {
+        onPhase: () => undefined,
+      });
+      assert.ok(artifact.sizeBytes > 0);
+      await fs.promises.rm(artifact.filePath, { force: true });
+    } finally {
+      releaseBlocker();
+      await blocker;
+      fs.rmSync(exportDirectory, { recursive: true, force: true });
+    }
+  });
+
   test('keeps both artifacts in transitional mode and restores from either one', async () => {
     const stubs = installLibsqlStubs();
     const previousArtifact = process.env.SNAPSHOT_LIBSQL_ARTIFACT;

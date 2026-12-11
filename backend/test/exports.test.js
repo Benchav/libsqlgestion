@@ -46,6 +46,8 @@ function startStubWorker() {
     uploadedSha: '',
     token: '',
     downloads: 0,
+    holdJob: false,
+    released: false,
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -73,6 +75,17 @@ function startStubWorker() {
       return;
     }
     if (req.method === 'GET' && url.pathname === `/jobs/${STUB_JOB_ID}`) {
+      if (state.holdJob && !state.released) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          jobId: STUB_JOB_ID,
+          status: 'converting',
+          phase: 'loading data with pgloader',
+          sourceTables: 1,
+          sourceRows: 2,
+        }));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         jobId: STUB_JOB_ID,
@@ -136,6 +149,7 @@ function exportConfig(workerUrl = 'http://127.0.0.1:1') {
     stagingDir: exportRoot,
     retentionHours: 1,
     sqliteDownloadRetentionMinutes: 60,
+    sqliteDownloadJobTimeoutMs: 30_000,
     maxSourceBytes: 10 * 1024 * 1024,
     pollIntervalMs: 50,
     jobTimeoutMs: 10_000,
@@ -368,6 +382,95 @@ test.describe('Database downloads and PostgreSQL exports', () => {
       assert.equal(stub.state.downloads, 1);
     } finally {
       service.stop();
+    }
+  });
+
+  test('allows a SQLite download while a PostgreSQL export is active', async () => {
+    stub = stub || await startStubWorker();
+    stub.state.holdJob = true;
+    stub.state.released = false;
+    const service = new DatabaseExportService(exportConfig(stub.url));
+
+    try {
+      const postgres = await service.createExport(apiDatabaseId, { actorId: userId });
+      const deadline = Date.now() + 8000;
+      let currentPostgres = postgres;
+      while (Date.now() < deadline) {
+        currentPostgres = await service.getExport(apiDatabaseId, postgres.id);
+        if (currentPostgres.status === 'converting'
+          || ['ready', 'failed'].includes(currentPostgres.status)) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(currentPostgres.status, 'converting', currentPostgres.errorMessage || '');
+
+      const sqlite = await service.createSqliteDownloadJob(apiDatabaseId, { actorId: userId });
+      const sqliteCurrent = await waitForExport(app, apiDatabaseId, sqlite.id, cookieHeader);
+      assert.equal(sqliteCurrent.status, 'ready', sqliteCurrent.errorMessage || '');
+      assert.equal(sqliteCurrent.format, 'sqlite');
+
+      // Starting SQLite must not cancel, fail, or restart the PostgreSQL lane.
+      const postgresStillRunning = await service.getExport(apiDatabaseId, postgres.id);
+      assert.equal(postgresStillRunning.status, 'converting');
+
+      stub.state.released = true;
+      const postgresDone = await waitForExport(app, apiDatabaseId, postgres.id, cookieHeader);
+      assert.equal(postgresDone.status, 'ready', postgresDone.errorMessage || '');
+      assert.equal(postgresDone.format, 'postgresql');
+    } finally {
+      stub.state.released = true;
+      stub.state.holdJob = false;
+      service.stop();
+    }
+  });
+
+  test('fails a stalled SQLite preparation instead of leaving it preparing forever', async () => {
+    const service = new DatabaseExportService({
+      ...exportConfig('http://127.0.0.1:1'),
+      enabled: false,
+      sqliteDownloadJobTimeoutMs: 150,
+    });
+    const originalCreateSnapshot = service.snapshotService.createExportSnapshot;
+    const latePath = path.join(exportRoot, 'late-prepared.db');
+    let resolveLate;
+    const late = new Promise((resolve) => { resolveLate = resolve; });
+
+    service.snapshotService.createExportSnapshot = async () => {
+      await late;
+      fs.writeFileSync(latePath, 'late');
+      return {
+        filePath: latePath,
+        fileName: 'late-prepared.db',
+        sizeBytes: 4,
+        checksumSha256: 'a'.repeat(64),
+        metadata: { format: 'sqlite' },
+      };
+    };
+
+    try {
+      const created = await service.createSqliteDownloadJob(apiDatabaseId, { actorId: userId });
+      const deadline = Date.now() + 4000;
+      let current = created;
+      while (Date.now() < deadline) {
+        current = await service.getExport(apiDatabaseId, created.id);
+        if (current.status === 'failed') break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(current.status, 'failed');
+      assert.match(current.errorMessage, /timed out/i);
+
+      // A late completion must not resurrect the failed row or leak its file.
+      resolveLate();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const after = await service.getExport(apiDatabaseId, created.id);
+      assert.equal(after.status, 'failed');
+      assert.equal(fs.existsSync(latePath), false);
+    } finally {
+      resolveLate();
+      service.snapshotService.createExportSnapshot = originalCreateSnapshot;
+      service.stop();
+      fs.rmSync(latePath, { force: true });
     }
   });
 

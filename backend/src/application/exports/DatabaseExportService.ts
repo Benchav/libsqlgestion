@@ -195,7 +195,7 @@ export class DatabaseExportService {
     }
 
     const existing = await this.exportRepo.findOne({
-      where: { databaseId, status: In(ACTIVE_STATUSES) },
+      where: { databaseId, format: 'postgresql', status: In(ACTIVE_STATUSES) },
     });
     if (existing) {
       throw httpError(409, 'a PostgreSQL export is already running for this database');
@@ -253,10 +253,10 @@ export class DatabaseExportService {
     }
 
     const existing = await this.exportRepo.findOne({
-      where: { databaseId, status: In(ACTIVE_STATUSES) },
+      where: { databaseId, format: 'sqlite', status: In(ACTIVE_STATUSES) },
     });
     if (existing) {
-      throw httpError(409, 'a database export or download is already running for this database');
+      throw httpError(409, 'a SQLite download is already running for this database');
     }
 
     const retentionMs = this.config.sqliteDownloadRetentionMinutes * 60 * 1000;
@@ -277,7 +277,7 @@ export class DatabaseExportService {
       }));
     } catch (error: any) {
       if (/unique|constraint/i.test(String(error?.message || ''))) {
-        throw httpError(409, 'a database export or download is already running for this database');
+        throw httpError(409, 'a SQLite download is already running for this database');
       }
       throw error;
     }
@@ -336,13 +336,15 @@ export class DatabaseExportService {
       });
       console.log(`[downloads] SQLite snapshot queued: export=${row.id} database=${database.id} (${database.name})`);
 
-      const snapshot = await this.snapshotService.createExportSnapshot(
+      const snapshotPromise = this.snapshotService.createExportSnapshot(
         database.id,
         this.config.stagingDir,
         {
           onPhase: async (phase: ExportSnapshotPhase) => {
             const current = await this.exportRepo.findOneBy({ id: row.id });
-            if (!current) return;
+            // A watchdog or operator action may have failed the job while the
+            // snapshot engine was still shutting down. Never resurrect it.
+            if (!current || current.status !== 'preparing') return;
             console.log(`[downloads] SQLite snapshot phase=${phase} export=${row.id} database=${database.id}`);
             await this.exportRepo.update(row.id, {
               status: 'preparing',
@@ -356,8 +358,45 @@ export class DatabaseExportService {
           },
         },
       );
+
+      let snapshotTimeout: NodeJS.Timeout | undefined;
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        snapshotTimeout = setTimeout(() => {
+          reject(httpError(
+            504,
+            `SQLite snapshot preparation timed out after ${this.config.sqliteDownloadJobTimeoutMs}ms; generate a new download`,
+          ));
+        }, this.config.sqliteDownloadJobTimeoutMs);
+        snapshotTimeout.unref?.();
+      });
+
+      let snapshot: {
+        filePath: string;
+        sizeBytes: number;
+        checksumSha256: string;
+        metadata: Record<string, unknown>;
+      };
+      try {
+        snapshot = await Promise.race([snapshotPromise, timeoutPromise]);
+      } catch (error) {
+        // The snapshot engine cannot always be interrupted immediately. If it
+        // finishes after the watchdog fired, release its prepared file instead
+        // of leaving an orphan in staging.
+        void snapshotPromise
+          .then((lateSnapshot) => this.removeSnapshot(lateSnapshot.filePath))
+          .catch(() => undefined);
+        throw error;
+      } finally {
+        if (snapshotTimeout) clearTimeout(snapshotTimeout);
+      }
+
       artifactPath = snapshot.filePath;
       await fs.promises.chmod(artifactPath, 0o600).catch(() => undefined);
+
+      const currentRow = await this.exportRepo.findOneBy({ id: row.id });
+      if (!currentRow || currentRow.status !== 'preparing') {
+        return;
+      }
 
       const displayName = `${safeFileName(database.name)}.db`;
       await this.exportRepo.update(row.id, {

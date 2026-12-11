@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   CheckCircle2,
@@ -145,11 +145,55 @@ function triggerDownload(url: string) {
   anchor.remove();
 }
 
+function useExportJobPolling(
+  databaseId: string,
+  job: ExportJob | null,
+  setJob: React.Dispatch<React.SetStateAction<ExportJob | null>>,
+  onReady: (readyJob: ExportJob) => void,
+  onError: (message: string) => void,
+) {
+  useEffect(() => {
+    if (!job || !isActive(job.status)) return;
+    let cancelled = false;
+    let timer: number | null = null;
+    const exportId = job.id;
+
+    const poll = async () => {
+      try {
+        const result = await apiRequest<{ export: ExportJob }>(
+          `/databases/${databaseId}/exports/${exportId}`,
+        );
+        if (cancelled) return;
+        setJob(result.export);
+        onError('');
+        if (result.export.status === 'ready') {
+          onReady(result.export);
+          return;
+        }
+        if (isActive(result.export.status)) timer = window.setTimeout(poll, 2500);
+      } catch (err: any) {
+        if (cancelled) return;
+        // A transient poll error must not hide a preparation that is still
+        // running. Keep polling until the backend reports a terminal state.
+        onError(err?.message || 'Could not refresh download status');
+        timer = window.setTimeout(poll, 5000);
+      }
+    };
+
+    timer = window.setTimeout(poll, 1000);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [databaseId, job?.id, job?.status, onReady, onError, setJob]);
+}
+
 export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [capabilities, setCapabilities] = useState<ExportCapabilities | null>(null);
   const [capabilitiesError, setCapabilitiesError] = useState('');
-  const [job, setJob] = useState<ExportJob | null>(null);
+  const [sqliteJob, setSqliteJob] = useState<ExportJob | null>(null);
+  const [postgresJob, setPostgresJob] = useState<ExportJob | null>(null);
   const [starting, setStarting] = useState<ExportFormat | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -169,13 +213,14 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
     apiRequest<{ exports: ExportJob[] }>(`/databases/${databaseId}/exports`)
       .then((result) => {
         if (cancelled) return;
-        const active = result.exports.find((entry) => isActive(entry.status));
-        const ready = result.exports.find((entry) => (
-          entry.status === 'ready'
-          && !isExpired(entry)
-        ));
-        const current = active || ready;
-        if (current) setJob(current);
+        const latestFor = (format: ExportFormat) => {
+          const entries = result.exports.filter((entry) => entry.format === format);
+          return entries.find((entry) => isActive(entry.status))
+            || entries.find((entry) => entry.status === 'ready' && !isExpired(entry))
+            || null;
+        };
+        setSqliteJob(latestFor('sqlite'));
+        setPostgresJob(latestFor('postgresql'));
       })
       .catch(() => undefined);
 
@@ -200,45 +245,26 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
     };
   }, [menuOpen]);
 
-  useEffect(() => {
-    if (!job || !isActive(job.status)) return;
-    let cancelled = false;
-    let timer: number | null = null;
-    const exportId = job.id;
+  const handleSqliteReady = useCallback((readyJob: ExportJob) => {
+    setMenuOpen(true);
+    setNotice('SQLite snapshot ready. Download the .db below.');
+  }, []);
 
-    const poll = async () => {
-      try {
-        const result = await apiRequest<{ export: ExportJob }>(
-          `/databases/${databaseId}/exports/${exportId}`,
-        );
-        if (cancelled) return;
-        setJob(result.export);
-        setError('');
-        if (result.export.status === 'ready') {
-          setMenuOpen(true);
-          setNotice(
-            result.export.format === 'sqlite'
-              ? 'SQLite snapshot ready. Download the .db below.'
-              : 'PostgreSQL export ready. Choose .sql or .dump to download.',
-          );
-          return;
-        }
-        if (isActive(result.export.status)) timer = window.setTimeout(poll, 2500);
-      } catch (err: any) {
-        if (cancelled) return;
-        // A transient poll error must not hide a preparation that is still
-        // running. Keep polling until the backend reports a terminal state.
-        setError(err?.message || 'Could not refresh download status');
-        timer = window.setTimeout(poll, 5000);
-      }
-    };
+  const handlePostgresReady = useCallback((readyJob: ExportJob) => {
+    setMenuOpen(true);
+    setNotice(
+      readyJob.warnings.length
+        ? `PostgreSQL export ready with ${readyJob.warnings.length} warning(s). Review the manifest.`
+        : 'PostgreSQL export ready. Choose .sql or .dump to download.',
+    );
+  }, []);
 
-    timer = window.setTimeout(poll, 1000);
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [databaseId, job?.id, job?.status]);
+  const handlePollError = useCallback((message: string) => {
+    setError(message);
+  }, []);
+
+  useExportJobPolling(databaseId, sqliteJob, setSqliteJob, handleSqliteReady, handlePollError);
+  useExportJobPolling(databaseId, postgresJob, setPostgresJob, handlePostgresReady, handlePollError);
 
   useEffect(() => {
     if (!notice) return;
@@ -247,12 +273,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
   }, [notice]);
 
   const startSqliteDownload = async () => {
-    if (starting) return;
-    if (job && isActive(job.status) && job.format !== 'sqlite') {
-      setError('Wait for the current PostgreSQL export to finish before starting a SQLite snapshot.');
-      setMenuOpen(true);
-      return;
-    }
+    if (starting || (sqliteJob && isActive(sqliteJob.status))) return;
     setStarting('sqlite');
     setError('');
     setNotice('');
@@ -261,7 +282,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
         method: 'POST',
         body: JSON.stringify({ format: 'sqlite' }),
       });
-      setJob(result.export);
+      setSqliteJob(result.export);
       setMenuOpen(true);
       setNotice('Preparing a consistent SQLite snapshot. You can close this menu; it will continue.');
     } catch (err: any) {
@@ -272,12 +293,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
   };
 
   const startPostgresExport = async (format: 'sql' | 'dump') => {
-    if (starting) return;
-    if (job && isActive(job.status)) {
-      setError('Wait for the current download or export to finish.');
-      setMenuOpen(true);
-      return;
-    }
+    if (starting || (postgresJob && isActive(postgresJob.status))) return;
     setStarting('postgresql');
     setError('');
     setNotice('');
@@ -286,7 +302,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
         method: 'POST',
         body: JSON.stringify({ format: 'postgresql' }),
       });
-      setJob(result.export);
+      setPostgresJob(result.export);
       setMenuOpen(true);
       setNotice(`PostgreSQL ${format === 'sql' ? '.sql' : '.dump'} export started. This can take a few minutes.`);
     } catch (err: any) {
@@ -320,30 +336,33 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
   };
 
   const handleSqliteAction = () => {
-    if (job?.format === 'sqlite' && job.status === 'ready') {
-      downloadSqlite(job);
+    if (sqliteJob?.status === 'ready') {
+      downloadSqlite(sqliteJob);
       return;
     }
-    if (job?.format === 'sqlite' && isActive(job.status)) {
+    if (sqliteJob && isActive(sqliteJob.status)) {
       setMenuOpen(true);
       return;
     }
     void startSqliteDownload();
   };
 
-  const sqliteJob = job?.format === 'sqlite' ? job : null;
-  const postgresJob = job?.format === 'postgresql' ? job : null;
   const postgresEnabled = Boolean(capabilities?.postgresql.enabled && capabilities?.postgresql.available);
   const postgresReason = capabilities?.postgresql.reason
     || (capabilities?.postgresql.enabled ? 'The PostgreSQL export worker is not available.' : '');
-  const active = Boolean(job && isActive(job.status));
-  const busy = Boolean(starting) || active;
+  const sqliteActive = Boolean(sqliteJob && isActive(sqliteJob.status));
+  const postgresActive = Boolean(postgresJob && isActive(postgresJob.status));
+  const busy = Boolean(starting) || sqliteActive || postgresActive;
+  const failedJob = [sqliteJob, postgresJob].find((entry) => entry?.status === 'failed') || null;
+  const readySqlite = sqliteJob?.status === 'ready' ? sqliteJob : null;
+  const readyPostgres = postgresJob?.status === 'ready' ? postgresJob : null;
+  const statusVisible = Boolean(error || notice || failedJob || readySqlite || readyPostgres);
 
   let buttonLabel = 'Download';
   if (starting === 'sqlite') buttonLabel = 'Starting SQLite...';
   else if (starting === 'postgresql') buttonLabel = 'Starting PostgreSQL...';
-  else if (sqliteJob && isActive(sqliteJob.status)) buttonLabel = 'Preparing SQLite...';
-  else if (postgresJob && isActive(postgresJob.status)) buttonLabel = 'Preparing PostgreSQL...';
+  else if (sqliteActive) buttonLabel = 'Preparing SQLite...';
+  else if (postgresActive) buttonLabel = 'Preparing PostgreSQL...';
 
   return (
     <div className="relative flex flex-col items-end" ref={menuRef}>
@@ -362,19 +381,24 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
         <ChevronDown size={14} className={`transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
       </button>
 
-      {(notice || error || job?.status === 'failed' || job?.status === 'ready') && (
+      {statusVisible && (
         <div className="mt-1 max-w-[20rem] text-right text-[11px]" aria-live="polite">
-          {error || job?.status === 'failed' ? (
-            <span className="text-red-400">{error || job?.errorMessage || 'Download failed'}</span>
+          {error || failedJob ? (
+            <span className="text-red-400">
+              {error || failedJob?.errorMessage || 'Download failed'}
+            </span>
           ) : notice ? (
             <span className="text-zinc-500">{notice}</span>
-          ) : job?.status === 'ready' ? (
+          ) : (
             <span className="text-emerald-400">
-              {job.format === 'sqlite'
-                ? `SQLite ready · ${formatBytes(job.sourceBytes)}`
-                : `PostgreSQL ready${job.warnings.length ? ` · ${job.warnings.length} warning(s)` : ''}`}
+              {[
+                readySqlite ? `SQLite ready · ${formatBytes(readySqlite.sourceBytes)}` : null,
+                readyPostgres
+                  ? `PostgreSQL ready${readyPostgres.warnings.length ? ` · ${readyPostgres.warnings.length} warning(s)` : ''}`
+                  : null,
+              ].filter(Boolean).join(' · ')}
             </span>
-          ) : null}
+          )}
         </div>
       )}
 
@@ -454,7 +478,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
                 type="button"
                 role="menuitem"
                 onClick={handleSqliteAction}
-                disabled={Boolean(starting) || Boolean(active)}
+                disabled={Boolean(starting) || sqliteActive}
                 className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-zinc-800/80 disabled:cursor-wait disabled:opacity-50"
               >
                 <Database size={17} className="mt-0.5 shrink-0 text-blue-400" />
@@ -561,30 +585,33 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
                   </button>
                 )}
               </div>
-            ) : active ? (
-              <div className="mt-2 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs leading-relaxed text-zinc-500">
-                Wait for the current SQLite snapshot to finish before starting a PostgreSQL export.
-              </div>
             ) : postgresEnabled ? (
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => startPostgresExport('sql')}
-                  disabled={Boolean(starting)}
-                  className="flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  <FileText size={14} /> .sql
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => startPostgresExport('dump')}
-                  disabled={Boolean(starting)}
-                  className="flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  <Archive size={14} /> .dump
-                </button>
+              <div className="mt-2 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => startPostgresExport('sql')}
+                    disabled={Boolean(starting)}
+                    className="flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    <FileText size={14} /> .sql
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => startPostgresExport('dump')}
+                    disabled={Boolean(starting)}
+                    className="flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    <Archive size={14} /> .dump
+                  </button>
+                </div>
+                {sqliteActive && (
+                  <p className="text-[11px] leading-relaxed text-zinc-500">
+                    The SQLite download continues independently; PostgreSQL has its own queue.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="mt-2 rounded-lg border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs leading-relaxed text-zinc-500">
@@ -592,7 +619,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
               </div>
             )}
 
-            {postgresEnabled && !active && postgresJob?.status !== 'ready' && (
+            {postgresEnabled && !postgresActive && postgresJob?.status !== 'ready' && (
               <p className="mt-2 text-[11px] leading-relaxed text-zinc-500">
                 Generated with pgloader, then restored into a clean PostgreSQL instance before download.
               </p>

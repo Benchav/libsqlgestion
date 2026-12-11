@@ -20,8 +20,10 @@ running PostgreSQL service. They never modify the source database.
 A PostgreSQL download must not be a hand-edited SQLite dump. The flow is:
 
 1. **Backend** creates a consistent SQLite snapshot:
-   - local SQLite: `VACUUM INTO`;
-   - managed libSQL: engine `/dump` + verified replay to SQLite.
+   - local SQLite and mounted managed libSQL: read-only `VACUUM INTO`;
+   - managed libSQL whose file is not mounted: engine `/dump` + verified replay.
+   The local backup runs in its own concurrency lane so a scheduled snapshot or
+   a PostgreSQL export cannot delay a SQLite download.
 2. The snapshot is streamed to an **isolated export worker** with a shared-secret
    token and SHA-256 checksum.
 3. The worker loads the snapshot with **pgloader** into a temporary local
@@ -123,6 +125,11 @@ curl -fsS https://panel.example.com/api/v1/health
 Then, as the panel user, open a database and press **Download**. The PostgreSQL
 section is visible only when the backend can reach a healthy worker. If it is
 disabled, the reason is shown in the menu.
+
+SQLite and PostgreSQL are independent lanes. To verify isolation, start a
+PostgreSQL export, then start a SQLite download for the same database. The
+SQLite job must reach `ready` without waiting for the PostgreSQL job, and a
+worker failure must leave the SQLite artifact downloadable.
 
 API endpoints:
 

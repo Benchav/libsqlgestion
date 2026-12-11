@@ -71,6 +71,9 @@ export function getSnapshotConfig() {
     sixHourlyWindowHours: getSnapshotPolicy().sixHourlyWindowHours,
     retentionDays: getSnapshotPolicy().retentionDays,
     maxConcurrent: getSnapshotPolicy().maxConcurrent,
+    // Local read-only SQLite backups are lightweight and must never queue
+    // behind a long libSQL dump/replay. They use their own small semaphore.
+    fastExportConcurrency: positiveInt(process.env.SNAPSHOT_FAST_EXPORT_CONCURRENCY, 2),
     minFreeBytes: positiveInt(process.env.SNAPSHOT_MIN_FREE_BYTES, 1024 * 1024 * 1024),
     staleMinutes: positiveInt(process.env.SNAPSHOT_STALE_MINUTES, 30),
     verifyOnRestore: booleanValue(process.env.SNAPSHOT_VERIFY_ON_RESTORE, true),

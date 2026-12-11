@@ -7,6 +7,7 @@ export type PostgresExportConfig = {
   stagingDir: string;
   retentionHours: number;
   sqliteDownloadRetentionMinutes: number;
+  sqliteDownloadJobTimeoutMs: number;
   maxSourceBytes: number;
   pollIntervalMs: number;
   jobTimeoutMs: number;
@@ -48,6 +49,7 @@ export function getPostgresExportConfig(): PostgresExportConfig {
     stagingDir: defaultStagingDir(),
     retentionHours: positiveInt(process.env.POSTGRES_EXPORT_RETENTION_HOURS, 24, 1),
     sqliteDownloadRetentionMinutes: positiveInt(process.env.SQLITE_DOWNLOAD_RETENTION_MINUTES, 60, 5),
+    sqliteDownloadJobTimeoutMs: positiveInt(process.env.SQLITE_DOWNLOAD_JOB_TIMEOUT_MS, 20 * 60 * 1000, 60_000),
     maxSourceBytes: positiveInt(process.env.POSTGRES_EXPORT_MAX_SOURCE_BYTES, 4 * 1024 * 1024 * 1024, 1024),
     pollIntervalMs: positiveInt(process.env.POSTGRES_EXPORT_POLL_INTERVAL_MS, 2000, 500),
     jobTimeoutMs: positiveInt(process.env.POSTGRES_EXPORT_JOB_TIMEOUT_MS, 45 * 60 * 1000, 60_000),

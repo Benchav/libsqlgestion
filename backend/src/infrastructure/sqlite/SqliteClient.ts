@@ -123,7 +123,7 @@ export class SqliteClient {
   public exec: (sql: string) => Promise<void>;
   public execAtomic: (sql: string) => Promise<void>;
 
-  constructor(filePath: string, options: { queryOnly?: boolean } = {}) {
+  constructor(filePath: string, options: { queryOnly?: boolean; readonly?: boolean } = {}) {
     // Pre-validate the file path before opening
     if (!filePath) {
       throw new DatabaseError('SQLITE_CANTOPEN', 'No database file path provided.', false);
@@ -138,13 +138,17 @@ export class SqliteClient {
 
 
 
-    this.db = new sqlite3.Database(filePath);
+    this.db = new sqlite3.Database(
+      filePath,
+      options.readonly ? sqlite3.OPEN_READONLY : sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE,
+    );
     const config = getSqlitePerformanceConfig();
     // Apply SQLite performance and concurrency tuning immediately after opening.
-    // In query-only mode we must not switch the persistent journal mode: doing
-    // so would be a write on a database whose writes the operator has blocked.
+    // In query-only or read-only mode we must not switch the persistent journal
+    // mode: doing so would be a write on a database whose writes the operator
+    // has blocked, or on a live libSQL primary owned by another process.
     this.db.serialize(() => {
-      if (!options.queryOnly) {
+      if (!options.queryOnly && !options.readonly) {
         this.db.run('PRAGMA journal_mode = WAL;');
       }
       this.db.run(`PRAGMA busy_timeout = ${Math.max(0, config.busyTimeoutMs)};`);

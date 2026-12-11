@@ -8,7 +8,7 @@ import {
   DatabaseExportStatus,
   DatabaseExportWarning,
 } from '../../domain/entities/DatabaseExport';
-import { SnapshotService } from '../snapshots/SnapshotService';
+import { SnapshotService, ExportSnapshotPhase } from '../snapshots/SnapshotService';
 import { AuditService } from '../audit/AuditService';
 import {
   getPostgresExportConfig,
@@ -37,6 +37,7 @@ type Capabilities = {
   sqlite: {
     enabled: true;
     consistentSnapshot: true;
+    asynchronous: true;
   };
   postgresql: {
     enabled: boolean;
@@ -132,7 +133,7 @@ export class DatabaseExportService {
     const reason = getPostgresExportDisabledReason(this.config);
     if (reason) {
       return {
-        sqlite: { enabled: true, consistentSnapshot: true },
+        sqlite: { enabled: true, consistentSnapshot: true, asynchronous: true },
         postgresql: {
           enabled: false,
           available: false,
@@ -166,7 +167,7 @@ export class DatabaseExportService {
     }
 
     return {
-      sqlite: { enabled: true, consistentSnapshot: true },
+      sqlite: { enabled: true, consistentSnapshot: true, asynchronous: true },
       postgresql: {
         enabled: true,
         available: this.healthCache.available,
@@ -244,6 +245,212 @@ export class DatabaseExportService {
     return row;
   }
 
+  async createSqliteDownloadJob(databaseId: string, actor: ExportActor = {}) {
+    const database = await this.databaseRepo.findOne({ where: { id: databaseId }, relations: ['project'] });
+    if (!database || !database.project) throw httpError(404, 'database not found');
+    if (!this.snapshotService.supportsDatabase(database)) {
+      throw httpError(409, 'SQLite download is only available for managed SQLite and libSQL databases');
+    }
+
+    const existing = await this.exportRepo.findOne({
+      where: { databaseId, status: In(ACTIVE_STATUSES) },
+    });
+    if (existing) {
+      throw httpError(409, 'a database export or download is already running for this database');
+    }
+
+    const retentionMs = this.config.sqliteDownloadRetentionMinutes * 60 * 1000;
+    let row: DatabaseExport;
+    try {
+      row = await this.exportRepo.save(this.exportRepo.create({
+        databaseId,
+        projectId: database.project.id,
+        status: 'queued',
+        format: 'sqlite',
+        expiresAt: new Date(Date.now() + retentionMs),
+        createdBy: actor.actorId,
+        metadata: {
+          databaseName: database.name,
+          sourceType: database.type,
+          phase: 'queued',
+        },
+      }));
+    } catch (error: any) {
+      if (/unique|constraint/i.test(String(error?.message || ''))) {
+        throw httpError(409, 'a database export or download is already running for this database');
+      }
+      throw error;
+    }
+
+    await this.auditService.record({
+      action: 'database.download.request',
+      resourceType: 'database',
+      resourceId: databaseId,
+      actorId: actor.actorId,
+      ipAddress: actor.ipAddress,
+      metadata: {
+        exportId: row.id,
+        format: 'sqlite',
+        databaseName: database.name,
+      },
+    }).catch((error: any) => {
+      console.warn(`[downloads] failed to audit request ${row.id}: ${error?.message || error}`);
+    });
+
+    void this.runSqliteDownloadJob(row.id).catch((error: any) => {
+      console.error(`[downloads] unhandled SQLite download failure for ${row.id}: ${error?.message || error}`);
+    });
+
+    return row;
+  }
+
+  private async runSqliteDownloadJob(exportId: string) {
+    let row = await this.exportRepo.findOne({ where: { id: exportId } });
+    if (!row || row.format !== 'sqlite' || ['ready', 'failed', 'expired'].includes(row.status)) return;
+
+    const database = await this.databaseRepo.findOne({
+      where: { id: row.databaseId },
+      relations: ['project'],
+    });
+    if (!database) {
+      await this.fail(row.id, 'database no longer exists');
+      return;
+    }
+
+    const startedAt = Date.now();
+    let artifactPath: string | null = null;
+    let ready = false;
+
+    try {
+      await fs.promises.mkdir(this.config.stagingDir, { recursive: true, mode: 0o700 });
+      await fs.promises.chmod(this.config.stagingDir, 0o700).catch(() => undefined);
+      await this.exportRepo.update(row.id, {
+        status: 'preparing',
+        errorMessage: undefined,
+        metadata: {
+          ...(row.metadata || {}),
+          databaseName: database.name,
+          sourceType: database.type,
+          phase: 'waiting',
+        },
+      });
+      console.log(`[downloads] SQLite snapshot queued: export=${row.id} database=${database.id} (${database.name})`);
+
+      const snapshot = await this.snapshotService.createExportSnapshot(
+        database.id,
+        this.config.stagingDir,
+        {
+          onPhase: async (phase: ExportSnapshotPhase) => {
+            const current = await this.exportRepo.findOneBy({ id: row.id });
+            if (!current) return;
+            console.log(`[downloads] SQLite snapshot phase=${phase} export=${row.id} database=${database.id}`);
+            await this.exportRepo.update(row.id, {
+              status: 'preparing',
+              metadata: {
+                ...(current.metadata || {}),
+                databaseName: database.name,
+                sourceType: database.type,
+                phase,
+              },
+            });
+          },
+        },
+      );
+      artifactPath = snapshot.filePath;
+      await fs.promises.chmod(artifactPath, 0o600).catch(() => undefined);
+
+      const displayName = `${safeFileName(database.name)}.db`;
+      await this.exportRepo.update(row.id, {
+        status: 'ready',
+        sourceBytes: snapshot.sizeBytes,
+        sourceSha256: snapshot.checksumSha256,
+        filePath: snapshot.filePath,
+        fileName: displayName,
+        errorMessage: undefined,
+        metadata: {
+          ...(row.metadata || {}),
+          databaseName: database.name,
+          sourceType: database.type,
+          phase: 'ready',
+          snapshotFormat: snapshot.metadata?.format || 'sqlite',
+          elapsedMs: Date.now() - startedAt,
+        },
+        finishedAt: new Date(),
+        expiresAt: new Date(Date.now() + this.config.sqliteDownloadRetentionMinutes * 60 * 1000),
+      });
+      ready = true;
+
+      console.log(
+        `[downloads] SQLite snapshot ready: export=${row.id} database=${database.id} ` +
+        `bytes=${snapshot.sizeBytes} elapsedMs=${Date.now() - startedAt}`,
+      );
+      await this.auditService.record({
+        action: 'database.download.ready',
+        resourceType: 'database',
+        resourceId: database.id,
+        actorId: row.createdBy,
+        metadata: {
+          exportId: row.id,
+          bytes: snapshot.sizeBytes,
+          elapsedMs: Date.now() - startedAt,
+        },
+      }).catch(() => undefined);
+    } catch (error: any) {
+      await this.fail(row.id, error?.message || 'SQLite download preparation failed');
+      console.error(
+        `[downloads] SQLite snapshot failed: export=${row.id} database=${database.id} ` +
+        `elapsedMs=${Date.now() - startedAt}: ${error?.message || error}`,
+      );
+    } finally {
+      if (artifactPath && !ready) {
+        await this.removeSnapshot(artifactPath);
+      }
+    }
+  }
+
+  async openSqliteDownload(databaseId: string, exportId: string): Promise<{
+    filePath: string;
+    fileName: string;
+    sizeBytes: number;
+  }> {
+    const row = await this.getExport(databaseId, exportId);
+    if (row.format !== 'sqlite') throw httpError(409, 'this export is not a SQLite download');
+    if (row.status === 'expired') throw httpError(410, 'download has expired');
+    if (row.status !== READY_STATUS || !row.filePath) {
+      throw httpError(409, row.status === 'failed'
+        ? `download failed: ${row.errorMessage || 'unknown error'}`
+        : 'download is not ready yet');
+    }
+
+    const filePath = this.resolveStagingFile(row.filePath);
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(filePath);
+    } catch {
+      await this.fail(row.id, 'the prepared SQLite file is no longer available; generate a new download');
+      throw httpError(410, 'the prepared SQLite file is no longer available; generate a new download');
+    }
+    if (!stat.isFile()) {
+      await this.fail(row.id, 'the prepared SQLite download is not a file');
+      throw httpError(410, 'the prepared SQLite download is not a file');
+    }
+
+    return {
+      filePath,
+      fileName: row.fileName || `${safeFileName(String(row.metadata?.databaseName || 'database'))}.db`,
+      sizeBytes: stat.size,
+    };
+  }
+
+  private resolveStagingFile(filePath: string) {
+    const root = path.resolve(this.config.stagingDir);
+    const resolved = path.resolve(filePath);
+    if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+      throw httpError(500, 'prepared download path is outside the export staging directory');
+    }
+    return resolved;
+  }
+
   async listExports(databaseId: string, limit = 20) {
     const take = Math.min(50, Math.max(1, Math.floor(limit)));
     const rows = await this.exportRepo.find({
@@ -266,6 +473,7 @@ export class DatabaseExportService {
     format: 'sql' | 'dump' | 'manifest',
   ): Promise<{ response: Response; fileName: string }> {
     const row = await this.getExport(databaseId, exportId);
+    if (row.format !== 'postgresql') throw httpError(409, 'this export is not a PostgreSQL dump');
     if (row.status === 'expired') throw httpError(410, 'export has expired');
     if (row.status !== READY_STATUS || !row.workerJobId) {
       throw httpError(409, row.status === 'failed'
@@ -287,25 +495,6 @@ export class DatabaseExportService {
       }
       throw error;
     }
-  }
-
-  async createSqliteDownloadSnapshot(databaseId: string): Promise<{
-    filePath: string;
-    fileName: string;
-    sizeBytes: number;
-    cleanup: () => Promise<void>;
-  }> {
-    const stagingDir = this.config.stagingDir;
-    await fs.promises.mkdir(stagingDir, { recursive: true, mode: 0o700 });
-    await fs.promises.chmod(stagingDir, 0o700).catch(() => undefined);
-    const snapshot = await this.snapshotService.createExportSnapshot(databaseId, stagingDir);
-    await fs.promises.chmod(snapshot.filePath, 0o600).catch(() => undefined);
-    return {
-      filePath: snapshot.filePath,
-      fileName: path.basename(snapshot.filePath),
-      sizeBytes: snapshot.sizeBytes,
-      cleanup: () => this.removeSnapshot(snapshot.filePath),
-    };
   }
 
   start() {
@@ -514,20 +703,21 @@ export class DatabaseExportService {
     if (!row) return;
     if (row.status === 'failed' || row.status === 'expired') return;
 
+    const errorMessage = String(message || 'database export failed').slice(0, 4000);
     await this.exportRepo.update(row.id, {
       status: 'failed',
-      errorMessage: String(message || 'PostgreSQL export failed').slice(0, 4000),
+      errorMessage,
       warnings: warnings || row.warnings || [],
       finishedAt: new Date(),
     });
     await this.auditService.record({
-      action: 'database.export.failed',
+      action: row.format === 'sqlite' ? 'database.download.failed' : 'database.export.failed',
       resourceType: 'database',
       resourceId: row.databaseId,
       actorId: row.createdBy,
       metadata: {
         exportId: row.id,
-        error: String(message || 'PostgreSQL export failed').slice(0, 1000),
+        error: errorMessage.slice(0, 1000),
       },
     }).catch(() => undefined);
   }
@@ -537,10 +727,26 @@ export class DatabaseExportService {
     if (!row.expiresAt || row.expiresAt.getTime() > Date.now()) return row;
 
     await this.exportRepo.update(row.id, { status: 'expired' });
+    await this.removeExportArtifacts(row).catch((error: any) => {
+      console.warn(`[exports] could not release artifacts for ${row.id}: ${error?.message || error}`);
+    });
+    return (await this.exportRepo.findOneBy({ id: row.id })) || row;
+  }
+
+  private async removeExportArtifacts(row: DatabaseExport) {
+    if (row.format === 'sqlite') {
+      if (row.filePath) {
+        try {
+          await this.removeSnapshot(this.resolveStagingFile(row.filePath));
+        } catch (error: any) {
+          console.warn(`[downloads] refusing to remove unsafe prepared path for ${row.id}: ${error?.message || error}`);
+        }
+      }
+      return;
+    }
     if (row.workerJobId) {
       await this.worker.deleteJob(row.workerJobId).catch(() => undefined);
     }
-    return (await this.exportRepo.findOneBy({ id: row.id })) || row;
   }
 
   private async cleanupExpired() {
@@ -581,16 +787,20 @@ export class DatabaseExportService {
           console.warn(`[exports] could not resume export ${row.id}: ${error?.message || error}`);
         });
       } else {
+        await this.removeExportArtifacts(row).catch(() => undefined);
         await this.fail(
           row.id,
-          'the backend restarted before the export snapshot was uploaded; generate a new export',
+          row.format === 'sqlite'
+            ? 'the backend restarted before the SQLite snapshot finished; generate a new download'
+            : 'the backend restarted before the export snapshot was uploaded; generate a new export',
         );
       }
     }
   }
 
   private async sweepStaging() {
-    await fs.promises.mkdir(this.config.stagingDir, { recursive: true });
+    await fs.promises.mkdir(this.config.stagingDir, { recursive: true, mode: 0o700 });
+    await fs.promises.chmod(this.config.stagingDir, 0o700).catch(() => undefined);
     const cutoff = Date.now() - STAGING_MAX_AGE_MS;
     const entries = await fs.promises.readdir(this.config.stagingDir, { withFileTypes: true });
     for (const entry of entries) {

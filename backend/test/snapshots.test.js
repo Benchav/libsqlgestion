@@ -835,6 +835,42 @@ test.describe('Snapshots and restore points', () => {
     }
   });
 
+  test('creates an export snapshot with progress phases for a managed libSQL primary', async () => {
+    const stubs = installLibsqlStubs();
+    const previousArtifact = process.env.SNAPSHOT_LIBSQL_ARTIFACT;
+    process.env.SNAPSHOT_LIBSQL_ARTIFACT = 'sqlite';
+    const exportDirectory = path.join(snapshotRoot, 'export-phase-test');
+    fs.mkdirSync(exportDirectory, { recursive: true });
+
+    try {
+      const database = await createLibsqlDatabase('libsql-export-phases');
+      const phases = [];
+      const artifact = await snapshotService.createExportSnapshot(database.id, exportDirectory, {
+        onPhase: (phase) => { phases.push(phase); },
+      });
+
+      assert.match(artifact.filePath, /\.db$/);
+      assert.deepEqual(phases, ['dump', 'replay', 'verify']);
+
+      const client = new SqliteClient(artifact.filePath);
+      try {
+        const rows = await client.all('SELECT id, name FROM libsql_items ORDER BY id');
+        assert.deepEqual(rows, [{ id: 1, name: 'alpha' }, { id: 2, name: 'beta' }]);
+      } finally {
+        await client.close();
+      }
+
+      await fs.promises.rm(artifact.filePath, { force: true });
+      await AppDataSource.getRepository(Database).remove(database);
+      fs.rmSync(exportDirectory, { recursive: true, force: true });
+    } finally {
+      stubs.restore();
+      if (previousArtifact === undefined) delete process.env.SNAPSHOT_LIBSQL_ARTIFACT;
+      else process.env.SNAPSHOT_LIBSQL_ARTIFACT = previousArtifact;
+      fs.rmSync(exportDirectory, { recursive: true, force: true });
+    }
+  });
+
   test('keeps both artifacts in transitional mode and restores from either one', async () => {
     const stubs = installLibsqlStubs();
     const previousArtifact = process.env.SNAPSHOT_LIBSQL_ARTIFACT;

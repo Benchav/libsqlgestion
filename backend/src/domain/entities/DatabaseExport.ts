@@ -10,7 +10,7 @@ export type DatabaseExportStatus =
   | 'failed'
   | 'expired';
 
-export type DatabaseExportFormat = 'postgresql';
+export type DatabaseExportFormat = 'postgresql' | 'sqlite';
 
 export type DatabaseExportWarning = {
   code: string;
@@ -51,6 +51,12 @@ export class DatabaseExport {
 
   @Column({ type: 'integer', default: 0 })
   dumpBytes!: number;
+
+  @Column({ nullable: true })
+  filePath?: string;
+
+  @Column({ nullable: true })
+  fileName?: string;
 
   @Column({ nullable: true })
   errorMessage?: string;

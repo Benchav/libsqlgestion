@@ -23,6 +23,7 @@ import { DatabaseSnapshotPolicies1710000003000 } from '../../migrations/17100000
 import { Analytics1710000004000 } from '../../migrations/1710000004000-Analytics';
 import { DatabaseProtection1710000005000 } from '../../migrations/1710000005000-DatabaseProtection';
 import { DatabaseExports1710000006000 } from '../../migrations/1710000006000-DatabaseExports';
+import { DatabaseExportFiles1710000007000 } from '../../migrations/1710000007000-DatabaseExportFiles';
 
 const databaseFile = process.env.DATABASE_FILE || './data/control.db';
 
@@ -33,5 +34,5 @@ export const AppDataSource = new DataSource({
   migrationsRun: false,
   logging: false,
   entities: [User, Project, Database, Role, Permission, UserRole, AuditLog, Session, ProjectMember, DatabaseMigration, PlatformSetting, DatabaseSnapshot, DatabaseSnapshotPolicy, DatabaseExport, QueryMetric, TrafficMetric, StorageSample],
-  migrations: [InitialControlPlane1710000000000, PlatformSettings1710000001000, DatabaseSnapshots1710000002000, DatabaseSnapshotPolicies1710000003000, Analytics1710000004000, DatabaseProtection1710000005000, DatabaseExports1710000006000],
+  migrations: [InitialControlPlane1710000000000, PlatformSettings1710000001000, DatabaseSnapshots1710000002000, DatabaseSnapshotPolicies1710000003000, Analytics1710000004000, DatabaseProtection1710000005000, DatabaseExports1710000006000, DatabaseExportFiles1710000007000],
 });

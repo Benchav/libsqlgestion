@@ -75,6 +75,11 @@
   to { opacity: 1; transform: translateX(0); }
 }
 
+@keyframes downloadSweep {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(420%); }
+}
+
 @layer utilities {
   .custom-scrollbar::-webkit-scrollbar {
     width: 8px;
@@ -98,6 +103,9 @@
   .animate-slideDown { animation: slideDown 0.2s ease-out both; }
   .animate-scaleIn { animation: scaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both; }
   .animate-slideInRight { animation: slideInRight 0.2s ease-out both; }
+
+  /* Indeterminate bar shown while a browser download is being handed off */
+  .download-progress-sweep { animation: downloadSweep 1.15s ease-in-out infinite; }
 
   /* Skeleton / shimmer loading */
   .skeleton {

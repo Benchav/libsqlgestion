@@ -26,6 +26,7 @@ type ExportStatus = 'queued' | 'preparing' | 'uploading' | 'converting' | 'valid
 
 type ExportJob = {
   id: string;
+  databaseId: string;
   status: ExportStatus;
   format: ExportFormat;
   phase: string | null;
@@ -145,6 +146,54 @@ function triggerDownload(url: string) {
   anchor.remove();
 }
 
+// Remember that the user already pressed Download so a reload during the
+// (sometimes minutes-long) snapshot preparation does not lose the intent.
+// The backend keeps a ready snapshot for 60 minutes and preparation times out
+// after 30, so 65 minutes is a safe upper bound for a still-useful download.
+const DOWNLOAD_INTENT_PREFIX = 'libsqlite.downloadIntent.v1:';
+const DOWNLOAD_INTENT_TTL_MS = 65 * 60 * 1000;
+
+function downloadIntentKey(databaseId: string) {
+  return `${DOWNLOAD_INTENT_PREFIX}${databaseId}`;
+}
+
+function readDownloadIntent(databaseId: string) {
+  if (typeof window === 'undefined') return false;
+  try {
+    const key = downloadIntentKey(databaseId);
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return false;
+    const timestamp = Number(raw);
+    if (!Number.isFinite(timestamp) || timestamp <= 0 || Date.now() - timestamp > DOWNLOAD_INTENT_TTL_MS) {
+      window.sessionStorage.removeItem(key);
+      return false;
+    }
+    return true;
+  } catch {
+    // Storage can be unavailable (private mode, quota, policy). Treat it as
+    // "no persisted intent"; the in-memory flow still works.
+    return false;
+  }
+}
+
+function writeDownloadIntent(databaseId: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(downloadIntentKey(databaseId), String(Date.now()));
+  } catch {
+    // The in-memory ref keeps the current page working even if storage fails.
+  }
+}
+
+function clearDownloadIntent(databaseId: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(downloadIntentKey(databaseId));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
 function useExportJobPolling(
   databaseId: string,
   job: ExportJob | null,
@@ -197,10 +246,49 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
   const [starting, setStarting] = useState<ExportFormat | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [downloadStarted, setDownloadStarted] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  // Latest databaseId for async callbacks that may outlive a route change.
+  const databaseIdRef = useRef(databaseId);
+  databaseIdRef.current = databaseId;
+  // Polling callbacks must read the latest intent, so this is a ref and not
+  // state. It is armed by the Download button and consumed exactly once.
+  const autoDownloadArmedRef = useRef(false);
+  const lastAutoDownloadedRef = useRef<string | null>(null);
+  const downloadFeedbackTimerRef = useRef<number | null>(null);
+
+  const armAutoDownload = useCallback(() => {
+    autoDownloadArmedRef.current = true;
+    writeDownloadIntent(databaseId);
+  }, [databaseId]);
+
+  const disarmAutoDownload = useCallback(() => {
+    autoDownloadArmedRef.current = false;
+    clearDownloadIntent(databaseId);
+  }, [databaseId]);
 
   useEffect(() => {
     let cancelled = false;
+
+    // Restore a download the user explicitly asked for before a reload. The
+    // intent is scoped per database, so it never leaks across databases.
+    autoDownloadArmedRef.current = readDownloadIntent(databaseId);
+    lastAutoDownloadedRef.current = null;
+    setSqliteJob(null);
+    setPostgresJob(null);
+    setStarting(null);
+    setCapabilities(null);
+    setCapabilitiesError('');
+    setError('');
+    setNotice('');
+    setMenuOpen(false);
+    if (downloadFeedbackTimerRef.current !== null) {
+      window.clearTimeout(downloadFeedbackTimerRef.current);
+      downloadFeedbackTimerRef.current = null;
+    }
+    setDownloading(false);
+    setDownloadStarted(false);
 
     apiRequest<ExportCapabilities>(`/databases/${databaseId}/export-capabilities`)
       .then((result) => {
@@ -219,8 +307,8 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
             || entries.find((entry) => entry.status === 'ready' && !isExpired(entry))
             || null;
         };
-        setSqliteJob(latestFor('sqlite'));
-        setPostgresJob(latestFor('postgresql'));
+        setSqliteJob((current) => current ?? latestFor('sqlite'));
+        setPostgresJob((current) => current ?? latestFor('postgresql'));
       })
       .catch(() => undefined);
 
@@ -245,7 +333,50 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
     };
   }, [menuOpen]);
 
-  const handleSqliteReady = useCallback((readyJob: ExportJob) => {
+  const beginSqliteDownload = useCallback((job: ExportJob) => {
+    if (job.databaseId !== databaseId) return;
+    if (isExpired(job)) {
+      disarmAutoDownload();
+      setDownloading(false);
+      setError('This SQLite snapshot has expired. Press Download to generate a new one.');
+      return;
+    }
+
+    disarmAutoDownload();
+    setError('');
+    setNotice('');
+    setMenuOpen(false);
+    setDownloadStarted(false);
+    setDownloading(true);
+    triggerDownload(`/api/v1/databases/${databaseId}/exports/${job.id}/download?format=db`);
+
+    // The browser owns the transfer after this point. Keep a short animated
+    // hand-off instead of pretending to know when the file reached the disk.
+    if (downloadFeedbackTimerRef.current !== null) {
+      window.clearTimeout(downloadFeedbackTimerRef.current);
+    }
+    downloadFeedbackTimerRef.current = window.setTimeout(() => {
+      setDownloading(false);
+      setDownloadStarted(true);
+      downloadFeedbackTimerRef.current = window.setTimeout(() => {
+        setDownloadStarted(false);
+        downloadFeedbackTimerRef.current = null;
+      }, 4000);
+    }, 2500);
+  }, [databaseId, disarmAutoDownload]);
+
+  useEffect(() => {
+    return () => {
+      if (downloadFeedbackTimerRef.current !== null) {
+        window.clearTimeout(downloadFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSqliteReady = useCallback((_readyJob: ExportJob) => {
+    // When the user pressed Download, the effect below performs the final
+    // step automatically. Otherwise keep the prepared artifact reachable.
+    if (autoDownloadArmedRef.current) return;
     setMenuOpen(true);
     setNotice('SQLite snapshot ready. Download the .db below.');
   }, []);
@@ -267,28 +398,94 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
   useExportJobPolling(databaseId, postgresJob, setPostgresJob, handlePostgresReady, handlePollError);
 
   useEffect(() => {
+    if (!autoDownloadArmedRef.current) return;
+    const job = sqliteJob;
+    if (!job || job.format !== 'sqlite' || job.databaseId !== databaseId) return;
+
+    if (job.status === 'failed' || job.status === 'expired') {
+      disarmAutoDownload();
+      return;
+    }
+    if (job.status !== 'ready') return;
+    if (isExpired(job)) {
+      disarmAutoDownload();
+      setError('This SQLite snapshot has expired. Press Download to generate a new one.');
+      return;
+    }
+    if (lastAutoDownloadedRef.current === job.id) {
+      disarmAutoDownload();
+      return;
+    }
+
+    lastAutoDownloadedRef.current = job.id;
+    beginSqliteDownload(job);
+  }, [databaseId, sqliteJob, beginSqliteDownload, disarmAutoDownload]);
+
+  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(''), 6000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
   const startSqliteDownload = async () => {
-    if (starting || (sqliteJob && isActive(sqliteJob.status))) return;
+    if (starting) return;
+    if (sqliteJob && isActive(sqliteJob.status)) {
+      // A snapshot is already being prepared (for example by another tab).
+      // Attach to it and download as soon as it becomes ready.
+      armAutoDownload();
+      setMenuOpen(false);
+      return;
+    }
+
+    armAutoDownload();
     setStarting('sqlite');
     setError('');
     setNotice('');
+    setDownloading(false);
+    setDownloadStarted(false);
+    if (downloadFeedbackTimerRef.current !== null) {
+      window.clearTimeout(downloadFeedbackTimerRef.current);
+      downloadFeedbackTimerRef.current = null;
+    }
+
     try {
       const result = await apiRequest<{ export: ExportJob }>(`/databases/${databaseId}/exports`, {
         method: 'POST',
         body: JSON.stringify({ format: 'sqlite' }),
       });
+      if (databaseIdRef.current !== databaseId) return;
       setSqliteJob(result.export);
-      setMenuOpen(true);
-      setNotice('Preparing a consistent SQLite snapshot. You can close this menu; it will continue.');
+      setMenuOpen(false);
     } catch (err: any) {
-      setError(err?.message || 'Could not start the SQLite download');
+      if (databaseIdRef.current !== databaseId) return;
+      // The backend allows a single SQLite snapshot per database. Adopt the
+      // winning job only when the failure is that specific 409; unrelated
+      // errors must keep their original message.
+      const alreadyRunning = /already running/i.test(String(err?.message || ''));
+      let adopted: ExportJob | null = null;
+      if (alreadyRunning) {
+        try {
+          const result = await apiRequest<{ exports: ExportJob[] }>(`/databases/${databaseId}/exports`);
+          const sqliteEntries = result.exports.filter((entry) => entry.format === 'sqlite');
+          adopted = sqliteEntries.find((entry) => isActive(entry.status))
+            || sqliteEntries.find((entry) => entry.status === 'ready' && !isExpired(entry))
+            || null;
+        } catch {
+          // Fall through to the original error.
+        }
+      }
+
+      if (databaseIdRef.current !== databaseId) return;
+      if (adopted) {
+        setSqliteJob(adopted);
+        setMenuOpen(false);
+        setError('');
+      } else {
+        disarmAutoDownload();
+        setError(err?.message || 'Could not start the SQLite download');
+      }
     } finally {
-      setStarting(null);
+      if (databaseIdRef.current === databaseId) setStarting(null);
     }
   };
 
@@ -302,25 +499,21 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
         method: 'POST',
         body: JSON.stringify({ format: 'postgresql' }),
       });
+      if (databaseIdRef.current !== databaseId) return;
       setPostgresJob(result.export);
       setMenuOpen(true);
       setNotice(`PostgreSQL ${format === 'sql' ? '.sql' : '.dump'} export started. This can take a few minutes.`);
     } catch (err: any) {
+      if (databaseIdRef.current !== databaseId) return;
       setError(err?.message || 'Could not start PostgreSQL export');
     } finally {
-      setStarting(null);
+      if (databaseIdRef.current === databaseId) setStarting(null);
     }
   };
 
   const downloadSqlite = (sqliteJob: ExportJob) => {
-    if (isExpired(sqliteJob)) {
-      setError('This SQLite snapshot has expired. Generate a new one.');
-      return;
-    }
-    setError('');
-    setNotice('SQLite download started.');
-    triggerDownload(`/api/v1/databases/${databaseId}/exports/${sqliteJob.id}/download?format=db`);
-    setMenuOpen(false);
+    disarmAutoDownload();
+    beginSqliteDownload(sqliteJob);
   };
 
   const downloadPostgres = (postgresJob: ExportJob, format: 'sql' | 'dump' | 'manifest') => {
@@ -335,15 +528,22 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
     setMenuOpen(false);
   };
 
-  const handleSqliteAction = () => {
-    if (sqliteJob?.status === 'ready') {
-      downloadSqlite(sqliteJob);
+  const handlePrimaryDownload = () => {
+    if (starting || downloading) return;
+
+    if (sqliteJob?.status === 'ready' && !isExpired(sqliteJob)) {
+      beginSqliteDownload(sqliteJob);
       return;
     }
+
     if (sqliteJob && isActive(sqliteJob.status)) {
-      setMenuOpen(true);
+      armAutoDownload();
+      setMenuOpen(false);
       return;
     }
+
+    // No snapshot yet, or the previous one failed/expired. Starting a new one
+    // also arms the automatic download for when it becomes ready.
     void startSqliteDownload();
   };
 
@@ -352,11 +552,23 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
     || (capabilities?.postgresql.enabled ? 'The PostgreSQL export worker is not available.' : '');
   const sqliteActive = Boolean(sqliteJob && isActive(sqliteJob.status));
   const postgresActive = Boolean(postgresJob && isActive(postgresJob.status));
-  const busy = Boolean(starting) || sqliteActive || postgresActive;
-  const failedJob = [sqliteJob, postgresJob].find((entry) => entry?.status === 'failed') || null;
-  const readySqlite = sqliteJob?.status === 'ready' ? sqliteJob : null;
+  const sqliteExpired = Boolean(sqliteJob && sqliteJob.status === 'ready' && isExpired(sqliteJob));
+  const primaryBusy = starting === 'sqlite' || sqliteActive || downloading;
+  const primaryProgress = starting === 'sqlite'
+    ? 5
+    : sqliteJob && isActive(sqliteJob.status)
+      ? progressFor(sqliteJob)
+      : 0;
+  const showPrimaryProgress = starting === 'sqlite' || sqliteActive || downloading;
+  const failedJob = [sqliteJob, postgresJob].find(
+    (entry) => entry && (entry.status === 'failed' || entry.status === 'expired'),
+  ) || null;
+  const readySqlite = sqliteJob?.status === 'ready' && !isExpired(sqliteJob) ? sqliteJob : null;
   const readyPostgres = postgresJob?.status === 'ready' ? postgresJob : null;
-  const statusVisible = Boolean(error || notice || failedJob || readySqlite || readyPostgres);
+  const statusVisible = Boolean(
+    error || notice || failedJob || sqliteExpired || readySqlite || readyPostgres
+    || sqliteActive || downloading || downloadStarted,
+  );
   // PostgreSQL is an optional, separately deployed worker. Keep the panel
   // focused on SQLite when it is not configured, while still showing any job
   // that was already created so its artifacts remain reachable.
@@ -364,32 +576,84 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
 
   let buttonLabel = 'Download';
   if (starting === 'sqlite') buttonLabel = 'Starting SQLite...';
-  else if (starting === 'postgresql') buttonLabel = 'Starting PostgreSQL...';
-  else if (sqliteActive) buttonLabel = 'Preparing SQLite...';
-  else if (postgresActive) buttonLabel = 'Preparing PostgreSQL...';
+  else if (sqliteActive && sqliteJob) buttonLabel = `Preparing ${progressFor(sqliteJob)}%`;
+  else if (downloading) buttonLabel = 'Downloading...';
+  else if (downloadStarted) buttonLabel = 'Download started';
+  else if (
+    sqliteJob
+    && (sqliteJob.status === 'failed' || sqliteJob.status === 'expired' || sqliteExpired)
+  ) {
+    buttonLabel = 'Retry download';
+  }
 
   return (
     <div className="relative flex flex-col items-end" ref={menuRef}>
-      <button
-        type="button"
-        onClick={() => setMenuOpen((open) => !open)}
-        disabled={Boolean(starting)}
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        aria-busy={busy}
-        className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700 disabled:cursor-wait disabled:opacity-60"
-      >
-        <RefreshCw size={16} className={busy ? 'animate-spin' : 'hidden'} />
-        {!busy && <Download size={16} />}
-        {buttonLabel}
-        <ChevronDown size={14} className={`transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
-      </button>
+      <div className="flex items-stretch overflow-hidden rounded-lg border border-zinc-700 bg-zinc-800">
+        <button
+          type="button"
+          onClick={handlePrimaryDownload}
+          disabled={Boolean(starting) || downloading}
+          aria-busy={primaryBusy}
+          aria-label={`${buttonLabel} ${databaseName}`}
+          className="relative flex items-center gap-2 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 disabled:cursor-wait disabled:opacity-60"
+        >
+          {starting === 'sqlite' || sqliteActive ? (
+            <RefreshCw size={16} className="animate-spin" />
+          ) : downloading ? (
+            <Download size={16} className="animate-bounce" />
+          ) : downloadStarted ? (
+            <CheckCircle2 size={16} className="animate-scaleIn text-emerald-400" />
+          ) : (
+            <Download size={16} />
+          )}
+          {buttonLabel}
+          {showPrimaryProgress && (
+            <span
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-zinc-700/70"
+              aria-hidden="true"
+            >
+              {downloading ? (
+                <span className="download-progress-sweep block h-full w-1/3 bg-blue-400" />
+              ) : (
+                <span
+                  className="block h-full bg-blue-400 transition-all duration-500"
+                  style={{ width: `${primaryProgress}%` }}
+                />
+              )}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMenuOpen((open) => !open)}
+          aria-label="More download options"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          className="flex items-center border-l border-zinc-700 px-2.5 text-zinc-300 transition-colors hover:bg-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+        >
+          <ChevronDown size={14} className={`transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
 
       {statusVisible && (
         <div className="mt-1 max-w-[20rem] text-right text-[11px]" aria-live="polite">
-          {error || failedJob ? (
+          {error || failedJob || sqliteExpired ? (
             <span className="text-red-400">
-              {error || failedJob?.errorMessage || 'Download failed'}
+              {error
+                || failedJob?.errorMessage
+                || (failedJob ? jobLabel(failedJob) : null)
+                || (sqliteExpired
+                  ? 'This SQLite snapshot has expired. Press Download to generate a new one.'
+                  : 'Download failed')}
+            </span>
+          ) : downloading ? (
+            <span className="text-blue-400">Starting SQLite download…</span>
+          ) : sqliteActive && sqliteJob ? (
+            <span className="text-blue-400">{jobLabel(sqliteJob)}</span>
+          ) : downloadStarted ? (
+            <span className="text-emerald-400">
+              SQLite download started
+              {readySqlite?.sourceBytes ? ` · ${formatBytes(readySqlite.sourceBytes)}` : ''}
             </span>
           ) : notice ? (
             <span className="text-zinc-500">{notice}</span>
@@ -434,7 +698,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
                   First-time libSQL snapshots can take several minutes.
                 </p>
               </div>
-            ) : sqliteJob?.status === 'ready' ? (
+            ) : sqliteJob?.status === 'ready' && !isExpired(sqliteJob) ? (
               <div className="space-y-2">
                 <div className="flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-300">
                   <CheckCircle2 size={14} />
@@ -447,7 +711,8 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
                   type="button"
                   role="menuitem"
                   onClick={() => downloadSqlite(sqliteJob)}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20"
+                  disabled={downloading}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:cursor-wait disabled:opacity-50"
                 >
                   <Download size={14} /> Download .db
                 </button>
@@ -461,11 +726,16 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
                   <RefreshCw size={12} /> Generate fresh snapshot
                 </button>
               </div>
-            ) : sqliteJob && (sqliteJob.status === 'failed' || sqliteJob.status === 'expired') ? (
+            ) : sqliteJob && (sqliteJob.status === 'failed' || sqliteJob.status === 'expired' || (sqliteJob.status === 'ready' && isExpired(sqliteJob))) ? (
               <div className="space-y-2">
                 <div className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs text-red-300">
                   <XCircle size={14} className="mt-0.5 shrink-0" />
-                  <span className="break-words">{sqliteJob.errorMessage || jobLabel(sqliteJob)}</span>
+                  <span className="break-words">
+                    {sqliteJob.errorMessage
+                      || (sqliteJob.status === 'ready' && isExpired(sqliteJob)
+                        ? 'This SQLite snapshot has expired. Generate a new one.'
+                        : jobLabel(sqliteJob))}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -481,7 +751,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
               <button
                 type="button"
                 role="menuitem"
-                onClick={handleSqliteAction}
+                onClick={handlePrimaryDownload}
                 disabled={Boolean(starting) || sqliteActive}
                 className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-zinc-800/80 disabled:cursor-wait disabled:opacity-50"
               >
@@ -489,7 +759,7 @@ export function DatabaseExportMenu({ databaseId, databaseName }: DatabaseExportM
                 <span className="min-w-0">
                   <span className="block text-sm text-zinc-200">SQLite database</span>
                   <span className="mt-0.5 block text-xs text-zinc-500">
-                    .db · consistent snapshot, prepared without modifying the live database
+                    .db · consistent snapshot, downloaded automatically when ready
                   </span>
                 </span>
               </button>

@@ -13,6 +13,7 @@ type Project = {
   owner?: { email: string };
   databaseCount?: number;
   databases?: Array<{ id: string }>;
+  access?: { canManage?: boolean; canWrite?: boolean; level?: string } | null;
 };
 
 export default function ProjectsPage() {
@@ -107,13 +108,15 @@ export default function ProjectsPage() {
                       <div className="text-xs text-zinc-500 mt-0.5">Created {new Date(project.createdAt).toLocaleDateString()}</div>
                     </div>
                   </div>
-                  <button 
-                    onClick={() => handleDelete(project.id, project.name)}
-                    className="text-zinc-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100 p-1 bg-zinc-800/50 hover:bg-red-500/10 rounded-md"
-                    title="Delete Project"
-                  >
-                    <Trash2 size={16} />
-                  </button>
+                  {project.access?.canManage && (
+                    <button
+                      onClick={() => handleDelete(project.id, project.name)}
+                      className="text-zinc-600 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100 p-1 bg-zinc-800/50 hover:bg-red-500/10 rounded-md"
+                      title="Delete Project"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                 </div>
                 
                 <div className="mt-auto pt-4 border-t border-zinc-800/50 flex items-center justify-between">

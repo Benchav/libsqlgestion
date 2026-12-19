@@ -112,6 +112,47 @@ export default async function userRoutes(app: FastifyInstance) {
     }
   });
 
+  app.delete('/users/:id', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!(await ensurePermission(request, reply, 'users.write'))) return;
+    const { id } = request.params as any;
+    const actorId = (request as any).user?.sub;
+    const actorRoles = await getUserRoles(actorId);
+
+    if (id === actorId) {
+      return reply.status(409).send({ error: 'you cannot delete your own account' });
+    }
+
+    const target = await userRepo.findOne({ where: { id }, relations: ['roles', 'roles.role'] });
+    if (!target) return reply.status(404).send({ error: 'user not found' });
+
+    const targetRoles = (target.roles || [])
+      .map((entry) => entry.role?.name)
+      .filter((role): role is string => Boolean(role));
+    if (targetRoles.some((role) => SUPERADMIN_ONLY_ROLES.has(role)) && !actorRoles.includes('superadmin')) {
+      return reply.status(403).send({ error: 'only a superadmin can delete a superadmin' });
+    }
+
+    try {
+      const deleted = await authService.deleteUser(id);
+      invalidateUserPermissionCache(id);
+      await auditService.record({
+        action: 'user.delete',
+        resourceType: 'user',
+        resourceId: id,
+        actorId,
+        ipAddress: request.ip,
+        metadata: { email: target.email, roles: targetRoles },
+      });
+      return reply.send({ ok: true, id: deleted.id });
+    } catch (error: any) {
+      return reply.status(error?.statusCode || 500).send({
+        error: error?.message || 'failed to delete user',
+        ...(error?.code ? { code: error.code } : {}),
+        ...(typeof error?.ownedProjectCount === 'number' ? { ownedProjectCount: error.ownedProjectCount } : {}),
+      });
+    }
+  });
+
   app.post('/users/:id/roles', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
     if (!(await ensurePermission(request, reply, 'users.write'))) return;
     const { id } = request.params as any;

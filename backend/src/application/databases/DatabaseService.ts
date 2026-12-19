@@ -398,6 +398,30 @@ export class DatabaseService {
     return this.databaseRepo.find({ where: { project: { id: projectId } }, relations: ['project', 'project.owner'] });
   }
 
+  async listAccessibleDatabases(
+    userId: string,
+    options: { includeAll?: boolean; projectId?: string } = {},
+  ) {
+    const query = this.databaseRepo
+      .createQueryBuilder('database')
+      .leftJoinAndSelect('database.project', 'project')
+      .leftJoinAndSelect('project.owner', 'projectOwner')
+      .leftJoinAndSelect('project.members', 'projectMembers')
+      .leftJoinAndSelect('projectMembers.user', 'projectMemberUser');
+
+    if (options.projectId) {
+      query.andWhere('project.id = :projectId', { projectId: options.projectId });
+    }
+    if (!options.includeAll) {
+      query
+        .leftJoin('project.members', 'accessMember')
+        .leftJoin('accessMember.user', 'accessUser')
+        .andWhere('(projectOwner.id = :userId OR accessUser.id = :userId)', { userId });
+    }
+
+    return query.getMany();
+  }
+
   async getDatabase(id: string) {
     return this.databaseRepo.findOne({ where: { id }, relations: ['project', 'project.owner'] });
   }

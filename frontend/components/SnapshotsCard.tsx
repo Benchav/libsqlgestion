@@ -35,6 +35,7 @@ type SnapshotsCardProps = {
     effectiveType?: string;
     runtimeProvider?: string;
   };
+  canWrite?: boolean;
   onRestored: (databaseId: string, token: string, databaseName?: string) => void;
 };
 
@@ -199,7 +200,7 @@ function policySummary(policy?: DatabaseSnapshotPolicy) {
   return parts.join(' · ');
 }
 
-export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
+export function SnapshotsCard({ database, onRestored, canWrite = true }: SnapshotsCardProps) {
   const supported = ['sqlite', 'libsql'].includes(database.effectiveType || '')
     || ['local-file', 'docker-libsql', 'sqld-namespace'].includes(database.runtimeProvider || '');
 
@@ -266,6 +267,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
       : readySnapshots.find((snapshot) => new Date(snapshot.takenAt).getTime() <= pointInTimeTargetMs) || null;
 
   async function handleCreateSnapshot() {
+    if (!canWrite) return;
     setActionError('');
     try {
       await createSnapshot.mutateAsync();
@@ -275,6 +277,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
   }
 
   async function handleDeleteSnapshot(snapshot: DatabaseSnapshot) {
+    if (!canWrite) return;
     if (!window.confirm(`Delete the restore point from ${formatTimestamp(snapshot.takenAt)}?`)) {
       return;
     }
@@ -288,6 +291,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
   }
 
   async function handleUploadOffsite(snapshot: DatabaseSnapshot) {
+    if (!canWrite) return;
     setActionError('');
     try {
       await uploadOffsite.mutateAsync(snapshot.id);
@@ -297,6 +301,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
   }
 
   function openRestoreModal(snapshot: DatabaseSnapshot) {
+    if (!canWrite) return;
     const stamp = new Date(snapshot.takenAt)
       .toISOString()
       .slice(0, 16)
@@ -308,7 +313,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
 
   async function handleRestore(event: React.FormEvent) {
     event.preventDefault();
-    if (!restoreTarget) return;
+    if (!canWrite || !restoreTarget) return;
 
     setRestoreError('');
     try {
@@ -324,6 +329,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
   }
 
   function openPointInTimeModal() {
+    if (!canWrite) return;
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     const firstAvailable = POINT_IN_TIME_PRESETS.find((preset) => {
       if (preset.value === 'latest' || preset.value === 'custom' || !preset.ms) return false;
@@ -341,7 +347,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
 
   async function handlePointInTimeRestore(event: React.FormEvent) {
     event.preventDefault();
-    if (!pointInTimeSnapshot) return;
+    if (!canWrite || !pointInTimeSnapshot) return;
 
     setPointInTimeError('');
     try {
@@ -357,6 +363,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
   }
 
   function openPolicyModal() {
+    if (!canWrite) return;
     setPolicyForm(defaultPolicyForm(policy));
     setPolicyError('');
     setPolicyOpen(true);
@@ -364,6 +371,7 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
 
   async function handleSavePolicy(event: React.FormEvent) {
     event.preventDefault();
+    if (!canWrite) return;
     setPolicyError('');
     try {
       await updatePolicy.mutateAsync(policyForm);
@@ -395,31 +403,35 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
             >
               <RefreshCw size={14} className={snapshotsQuery.isFetching ? 'animate-spin' : ''} />
             </button>
-            <button
-              type="button"
-              onClick={openPolicyModal}
-              disabled={!supported}
-              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
-            >
-              <Settings2 size={14} /> Backup policy
-            </button>
-            <button
-              type="button"
-              onClick={openPointInTimeModal}
-              disabled={!supported || readySnapshots.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
-            >
-              <History size={14} /> Point-in-time
-            </button>
-            <button
-              type="button"
-              onClick={handleCreateSnapshot}
-              disabled={!supported || snapshotInProgress}
-              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:cursor-wait disabled:opacity-50"
-            >
-              <RefreshCw size={14} className={snapshotInProgress ? 'animate-spin' : ''} />
-              {snapshotInProgress ? 'Creating...' : 'Create snapshot'}
-            </button>
+            {canWrite && (
+              <>
+                <button
+                  type="button"
+                  onClick={openPolicyModal}
+                  disabled={!supported}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
+                >
+                  <Settings2 size={14} /> Backup policy
+                </button>
+                <button
+                  type="button"
+                  onClick={openPointInTimeModal}
+                  disabled={!supported || readySnapshots.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:opacity-50"
+                >
+                  <History size={14} /> Point-in-time
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateSnapshot}
+                  disabled={!supported || snapshotInProgress}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:cursor-wait disabled:opacity-50"
+                >
+                  <RefreshCw size={14} className={snapshotInProgress ? 'animate-spin' : ''} />
+                  {snapshotInProgress ? 'Creating...' : 'Create snapshot'}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -538,15 +550,18 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openRestoreModal(snapshot)}
-                        disabled={snapshot.status !== 'ready' || restoreSnapshot.isPending}
-                        className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        <RotateCcw size={12} /> Restore
-                      </button>
-                      {offsiteConfigured
+                      {canWrite && (
+                        <button
+                          type="button"
+                          onClick={() => openRestoreModal(snapshot)}
+                          disabled={snapshot.status !== 'ready' || restoreSnapshot.isPending}
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <RotateCcw size={12} /> Restore
+                        </button>
+                      )}
+                      {canWrite
+                        && offsiteConfigured
                         && snapshot.status === 'ready'
                         && snapshot.offsite?.status !== 'uploaded'
                         && snapshot.offsite?.status !== 'pending'
@@ -591,15 +606,17 @@ export function SnapshotsCard({ database, onRestored }: SnapshotsCardProps) {
                             SQL
                           </button>
                         )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSnapshot(snapshot)}
-                        disabled={deleteSnapshot.isPending}
-                        className="p-1.5 text-zinc-500 hover:text-red-400 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-                        title="Delete snapshot"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      {canWrite && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSnapshot(snapshot)}
+                          disabled={deleteSnapshot.isPending}
+                          className="p-1.5 text-zinc-500 hover:text-red-400 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                          title="Delete snapshot"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

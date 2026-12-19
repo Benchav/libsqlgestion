@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { SchemaService } from '../../../application/databases/SchemaService';
-import { ensurePermission, ensureDatabaseAccess } from '../guards';
+import { ensureDatabaseAccess } from '../guards';
 import { DatabaseError } from '../../../infrastructure/sqlite/SqliteClient';
 import { DatabaseProtectionError } from '../../../application/databases/database-protection';
 
@@ -8,9 +8,8 @@ export default async function schemaRoutes(app: FastifyInstance) {
   const schemaService = new SchemaService();
 
   app.get('/databases/:id/schema', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {

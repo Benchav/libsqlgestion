@@ -20,6 +20,7 @@ type ProtectionDatabase = {
 
 type Props = {
   database: ProtectionDatabase;
+  canWrite?: boolean;
   onUpdated: (database: any) => void;
 };
 
@@ -88,7 +89,7 @@ function ToggleRow({
   );
 }
 
-export function DatabaseProtectionCard({ database, onUpdated }: Props) {
+export function DatabaseProtectionCard({ database, onUpdated, canWrite = true }: Props) {
   const updateProtection = useUpdateDatabaseProtection(database.id);
   const [pendingKey, setPendingKey] = useState<ProtectionKey | null>(null);
   const [error, setError] = useState('');
@@ -104,7 +105,7 @@ export function DatabaseProtectionCard({ database, onUpdated }: Props) {
     );
 
   async function handleToggle(key: ProtectionKey, nextValue: boolean) {
-    if (pendingKey) return;
+    if (!canWrite || pendingKey) return;
 
     if (nextValue && (key === 'blockReads' || key === 'blockWrites')) {
       const label = key === 'blockReads' ? 'read' : 'write';
@@ -191,7 +192,7 @@ export function DatabaseProtectionCard({ database, onUpdated }: Props) {
           description="Block read operations that return rows to clients, including SELECT and RETURNING."
           icon={<Eye size={16} />}
           checked={Boolean(database.blockReads)}
-          disabled={Boolean(pendingKey)}
+          disabled={!canWrite || Boolean(pendingKey)}
           onChange={() => void handleToggle('blockReads', !database.blockReads)}
         />
         <ToggleRow
@@ -199,7 +200,7 @@ export function DatabaseProtectionCard({ database, onUpdated }: Props) {
           description="Block INSERT, UPDATE, DELETE, DDL and mutating PRAGMAs. Reads remain available."
           icon={<Pencil size={16} />}
           checked={Boolean(database.blockWrites)}
-          disabled={Boolean(pendingKey)}
+          disabled={!canWrite || Boolean(pendingKey)}
           onChange={() => void handleToggle('blockWrites', !database.blockWrites)}
         />
         <ToggleRow
@@ -207,7 +208,7 @@ export function DatabaseProtectionCard({ database, onUpdated }: Props) {
           description="Prevent this database and its project from being deleted until this switch is off."
           icon={<Shield size={16} />}
           checked={Boolean(database.deleteProtection)}
-          disabled={Boolean(pendingKey)}
+          disabled={!canWrite || Boolean(pendingKey)}
           onChange={() => void handleToggle('deleteProtection', !database.deleteProtection)}
         />
       </div>

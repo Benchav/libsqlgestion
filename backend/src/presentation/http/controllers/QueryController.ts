@@ -1,20 +1,50 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { QueryService } from '../../../application/databases/QueryService';
-import { ensurePermission, ensureDatabaseAccess } from '../guards';
+import { ensureDatabaseAccess } from '../guards';
 import { DatabaseError } from '../../../infrastructure/sqlite/SqliteClient';
 import { DatabaseProtectionError } from '../../../application/databases/database-protection';
 import { executeQuerySchema, parseAndValidate } from '../../../types/validations';
 import { analyticsCollector } from '../../../application/analytics/AnalyticsCollector';
+import { splitSqlStatements } from '../../../application/databases/sqlScript';
+import { classifySqlStatement } from '../../../application/databases/sql-guard';
+
+function assertViewerReadOnlySql(sql: string) {
+  const statements = splitSqlStatements(sql).filter((statement) => statement.trim());
+  if (statements.length !== 1) {
+    const error: any = new Error('Read-only access allows exactly one SQL statement.');
+    error.statusCode = 403;
+    error.code = 'READ_ONLY_ACCESS';
+    throw error;
+  }
+  const classification = classifySqlStatement(statements[0]);
+  if (classification.operation !== 'read') {
+    const error: any = new Error('Read-only access only allows queries that read data.');
+    error.statusCode = 403;
+    error.code = 'READ_ONLY_ACCESS';
+    throw error;
+  }
+}
 
 export default async function queryRoutes(app: FastifyInstance) {
   const queryService = new QueryService();
 
   app.post('/databases/:id/query', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
     const body = parseAndValidate(executeQuerySchema, request.body, 'query');
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
+
+    if (!access.access.canWrite) {
+      try {
+        assertViewerReadOnlySql(body.sql);
+      } catch (error: any) {
+        return reply.status(error?.statusCode || 403).send({
+          ok: false,
+          error: error?.message || 'Read-only access only allows reading data.',
+          code: error?.code || 'READ_ONLY_ACCESS',
+        });
+      }
+    }
 
     const startedAt = Date.now();
     try {

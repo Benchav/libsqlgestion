@@ -5,11 +5,21 @@ import { apiRequest } from './api';
 
 // ----- Types -----
 
+export type ProjectAccess = {
+  level: 'viewer' | 'editor' | 'owner' | 'admin';
+  canRead: boolean;
+  canWrite: boolean;
+  canManage: boolean;
+  isOwner: boolean;
+  isGlobalAdmin: boolean;
+};
+
 export type ProjectInfo = {
   id: string;
   name: string;
   createdAt: string;
   updatedAt?: string;
+  access?: ProjectAccess | null;
 };
 
 export type DatabaseInfo = {
@@ -23,6 +33,7 @@ export type DatabaseInfo = {
   blockReads?: boolean;
   blockWrites?: boolean;
   deleteProtection?: boolean;
+  access?: ProjectAccess | null;
   createdAt: string;
   project?: { id: string; name: string };
 };
@@ -64,6 +75,7 @@ export type DatabaseDetail = {
     publicError?: string;
   };
   metadata?: Record<string, unknown>;
+  access?: ProjectAccess | null;
   createdAt: string;
   project?: { id: string; name: string };
 };

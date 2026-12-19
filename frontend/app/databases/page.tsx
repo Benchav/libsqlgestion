@@ -71,6 +71,8 @@ export default function DatabasesPage() {
     (d.project?.name || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
   const legacyLocalDatabases = databases.filter((d: DatabaseInfo) => d.runtimeProvider === 'local-file');
+  const writableProjects = projects.filter((project: ProjectInfo) => Boolean(project.access?.canWrite));
+  const canCreateDatabases = writableProjects.length > 0;
 
   const totalPages = Math.ceil(filteredDatabases.length / pageSize);
   const paginatedDatabases = filteredDatabases.slice((page - 1) * pageSize, page * pageSize);
@@ -97,18 +99,22 @@ export default function DatabasesPage() {
             <button onClick={() => refetch()} className="text-zinc-500 hover:text-zinc-300 p-2 rounded-md transition-colors" title="Refresh">
               <RefreshCw size={16} />
             </button>
-            <button
-              onClick={() => setIsImportModalOpen(true)}
-              className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition-colors border border-zinc-700"
-            >
-              <Upload size={16} /> Import Database
-            </button>
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="bg-zinc-100 hover:bg-white text-zinc-900 font-medium px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition-colors"
-            >
-              <Plus size={16} /> Create Database
-            </button>
+            {canCreateDatabases && (
+              <>
+                <button
+                  onClick={() => setIsImportModalOpen(true)}
+                  className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition-colors border border-zinc-700"
+                >
+                  <Upload size={16} /> Import Database
+                </button>
+                <button
+                  onClick={() => setIsCreateModalOpen(true)}
+                  className="bg-zinc-100 hover:bg-white text-zinc-900 font-medium px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition-colors"
+                >
+                  <Plus size={16} /> Create Database
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -194,7 +200,7 @@ export default function DatabasesPage() {
                           }}
                           className="flex items-center gap-2 whitespace-nowrap bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded text-xs font-medium border border-zinc-700 transition-colors"
                         >
-                          <Table2 size={14} /> Edit Data
+                          <Table2 size={14} /> {db.access?.canWrite === false ? 'View Data' : 'Edit Data'}
                         </button>
                       </div>
                     </td>
@@ -217,9 +223,9 @@ export default function DatabasesPage() {
         )}
       </div>
 
-      {isCreateModalOpen && (
+      {isCreateModalOpen && canCreateDatabases && (
         <CreateDatabaseModal
-          projects={projects}
+          projects={writableProjects}
           onClose={() => setIsCreateModalOpen(false)}
           onSuccess={(token, databaseName, databaseId) => {
             setIsCreateModalOpen(false);
@@ -238,9 +244,9 @@ export default function DatabasesPage() {
         />
       )}
 
-      {isImportModalOpen && (
+      {isImportModalOpen && canCreateDatabases && (
         <ImportDatabaseModal
-          projects={projects}
+          projects={writableProjects}
           onClose={() => setIsImportModalOpen(false)}
           onSuccess={(token, databaseName, databaseId) => {
             setIsImportModalOpen(false);

@@ -11,7 +11,7 @@ import { isOffsiteConfigured } from '../../../application/settings/OffsiteBackup
 import { getMilestones } from '../../../application/snapshots/snapshot-schedule';
 import { DatabaseSnapshot } from '../../../domain/entities/DatabaseSnapshot';
 import { AuditService } from '../../../application/audit/AuditService';
-import { ensureDatabaseAccess, ensurePermission } from '../guards';
+import { ensureDatabaseAccess } from '../guards';
 import {
   parseAndValidate,
   restoreSnapshotSchema,
@@ -68,9 +68,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   const auditService = new AuditService();
 
   app.get('/databases/:id/snapshots', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {
@@ -91,9 +90,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/:id/snapshot-policy', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {
@@ -104,9 +102,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   });
 
   app.put('/databases/:id/snapshot-policy', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     const body = parseAndValidate(snapshotPolicySchema, request.body || {}, 'snapshot policy');
@@ -127,9 +124,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/snapshots', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     try {
@@ -150,9 +146,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   });
 
   app.delete('/databases/:id/snapshots/:snapshotId', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id, snapshotId } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     try {
@@ -164,9 +159,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/snapshots/:snapshotId/restore', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id, snapshotId } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     const body = parseAndValidate(restoreSnapshotSchema, request.body || {}, 'restore snapshot');
@@ -187,9 +181,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/snapshots/:snapshotId/offsite', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id, snapshotId } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     try {
@@ -216,9 +209,8 @@ export default async function snapshotRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/:id/snapshots/:snapshotId/download', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id, snapshotId } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {

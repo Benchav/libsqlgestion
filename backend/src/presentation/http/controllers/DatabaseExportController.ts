@@ -4,7 +4,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { DatabaseExport } from '../../../domain/entities/DatabaseExport';
 import { getDatabaseExportService } from '../../../application/exports/DatabaseExportService';
 import { assertDatabaseReadsAllowed } from '../../../application/databases/database-protection';
-import { ensureDatabaseAccess, ensurePermission } from '../guards';
+import { ensureDatabaseAccess } from '../guards';
 import {
   createDatabaseExportSchema,
   databaseExportDownloadQuerySchema,
@@ -42,9 +42,8 @@ export default async function databaseExportRoutes(app: FastifyInstance) {
   const exportService = getDatabaseExportService();
 
   app.get('/databases/:id/export-capabilities', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {
@@ -58,9 +57,8 @@ export default async function databaseExportRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/:id/exports', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {
@@ -75,9 +73,8 @@ export default async function databaseExportRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/exports', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {
@@ -102,9 +99,8 @@ export default async function databaseExportRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/:id/exports/:exportId', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id, exportId } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {
@@ -119,9 +115,8 @@ export default async function databaseExportRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/:id/exports/:exportId/download', { preHandler: [app.authenticate as any], config: { compress: false } }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id, exportId } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {

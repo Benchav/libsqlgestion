@@ -3,6 +3,8 @@ import { User } from '../../domain/entities/User';
 import { Session } from '../../domain/entities/Session';
 import { UserRole } from '../../domain/entities/UserRole';
 import { Role } from '../../domain/entities/Role';
+import { Project } from '../../domain/entities/Project';
+import { ProjectMember } from '../../domain/entities/ProjectMember';
 import { hashPassword, verifyPassword } from '../../infrastructure/security/password';
 import { hashToken, randomToken } from '../../infrastructure/security/tokens';
 import { IsNull } from 'typeorm';
@@ -152,6 +154,44 @@ export class AuthService {
     }
 
     return user;
+  }
+
+  async deleteUser(userId: string) {
+    return AppDataSource.transaction(async (manager) => {
+      const user = await manager.getRepository(User).findOneBy({ id: userId });
+      if (!user) throw authError(404, 'user not found');
+
+      const ownedProjects = await manager.getRepository(Project).find({
+        where: { owner: { id: userId } },
+        select: ['id', 'name'],
+      });
+      if (ownedProjects.length > 0) {
+        const error: any = authError(
+          409,
+          `Cannot delete user: owns ${ownedProjects.length} project(s). Delete or transfer those projects first.`,
+        );
+        error.code = 'USER_OWNS_PROJECTS';
+        error.ownedProjectCount = ownedProjects.length;
+        throw error;
+      }
+
+      // Remove dependent rows explicitly before the account. The schema also
+      // declares cascades, but this keeps deletion correct even on connections
+      // where SQLite foreign-key enforcement is unavailable.
+      const memberRepo = manager.getRepository(ProjectMember);
+      const memberships = await memberRepo.find({
+        where: { user: { id: userId } },
+        relations: ['user'],
+      });
+      if (memberships.length > 0) {
+        await memberRepo.remove(memberships);
+      }
+      await manager.createQueryBuilder().delete().from(Session).where('userId = :userId', { userId }).execute();
+      await manager.createQueryBuilder().delete().from(UserRole).where('userId = :userId', { userId }).execute();
+      await manager.getRepository(User).delete({ id: userId });
+
+      return { id: user.id, email: user.email };
+    });
   }
 
   async getUserWithRoles(userId: string) {

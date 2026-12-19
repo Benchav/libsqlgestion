@@ -14,6 +14,8 @@ type DangerDatabase = {
 
 type Props = {
   database: DangerDatabase;
+  canWrite?: boolean;
+  canManage?: boolean;
   onTokenInvalidated: (token: string, database: any) => void;
   onDeleted: () => void | Promise<void>;
 };
@@ -22,7 +24,7 @@ function confirmationMatches(value: string, databaseName: string) {
   return value.trim() === databaseName;
 }
 
-export function DatabaseDangerZone({ database, onTokenInvalidated, onDeleted }: Props) {
+export function DatabaseDangerZone({ database, onTokenInvalidated, onDeleted, canWrite = true, canManage = true }: Props) {
   const invalidateTokens = useInvalidateDatabaseTokens(database.id);
   const deleteDatabase = useDeleteDatabase();
   const [action, setAction] = useState<'tokens' | 'delete' | null>(null);
@@ -48,7 +50,7 @@ export function DatabaseDangerZone({ database, onTokenInvalidated, onDeleted }: 
   }
 
   async function handleInvalidate() {
-    if (!confirmed || busy) return;
+    if (!canWrite || !confirmed || busy) return;
     setError('');
     try {
       const result = await invalidateTokens.mutateAsync();
@@ -61,7 +63,7 @@ export function DatabaseDangerZone({ database, onTokenInvalidated, onDeleted }: 
   }
 
   async function handleDelete() {
-    if (!confirmed || busy || isProtected) return;
+    if (!canManage || !confirmed || busy || isProtected) return;
     setError('');
     try {
       await deleteDatabase.mutateAsync(database.id);
@@ -120,29 +122,31 @@ export function DatabaseDangerZone({ database, onTokenInvalidated, onDeleted }: 
             </button>
           </div>
 
-          <div className="flex flex-col gap-4 px-6 py-5 sm:flex-row sm:items-start sm:justify-between">
-            <div className="max-w-2xl">
-              <h3 className="text-sm font-medium text-zinc-200">Delete Database</h3>
-              <p className="mt-1 text-sm text-zinc-500">
-                Permanently delete this database, its runtime and all of its data. This action
-                cannot be undone.
-              </p>
-              {isProtected && (
-                <p className="mt-2 rounded-md border border-amber-500/20 bg-amber-500/10 px-2.5 py-2 text-xs leading-relaxed text-amber-200">
-                  Delete Protection is enabled. Turn it off in Configuration before deleting.
+          {canManage && (
+            <div className="flex flex-col gap-4 px-6 py-5 sm:flex-row sm:items-start sm:justify-between">
+              <div className="max-w-2xl">
+                <h3 className="text-sm font-medium text-zinc-200">Delete Database</h3>
+                <p className="mt-1 text-sm text-zinc-500">
+                  Permanently delete this database, its runtime and all of its data. This action
+                  cannot be undone.
                 </p>
-              )}
+                {isProtected && (
+                  <p className="mt-2 rounded-md border border-amber-500/20 bg-amber-500/10 px-2.5 py-2 text-xs leading-relaxed text-amber-200">
+                    Delete Protection is enabled. Turn it off in Configuration before deleting.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={isProtected || busy}
+                onClick={() => openAction('delete')}
+                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Trash2 size={15} />
+                Delete Database
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={isProtected || busy}
-              onClick={() => openAction('delete')}
-              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Trash2 size={15} />
-              Delete Database
-            </button>
-          </div>
+          )}
         </div>
       </div>
 

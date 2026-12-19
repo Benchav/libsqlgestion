@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { ensurePermission, ensureDatabaseAccess } from '../guards';
+import { ensureDatabaseAccess } from '../guards';
 import { SchemaManagementService } from '../../../application/databases/SchemaManagementService';
 import { DatabaseError } from '../../../infrastructure/sqlite/SqliteClient';
 import { DatabaseProtectionError } from '../../../application/databases/database-protection';
@@ -8,10 +8,9 @@ export default async function schemaManagementRoutes(app: FastifyInstance) {
   const schemaService = new SchemaManagementService();
 
   app.delete('/databases/:id/schema/tables/:table', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
 
     const { id, table } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     try {
@@ -39,11 +38,10 @@ export default async function schemaManagementRoutes(app: FastifyInstance) {
   });
 
   app.patch('/databases/:id/schema/tables/:table/rename', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
 
     const { id, table } = request.params as any;
     const body = (request.body as any) || {};
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     if (typeof body.name !== 'string' || !body.name.trim()) {
@@ -75,11 +73,10 @@ export default async function schemaManagementRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/schema/tables/:table/columns', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
 
     const { id, table } = request.params as any;
     const body = (request.body as any) || {};
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     try {
@@ -107,11 +104,10 @@ export default async function schemaManagementRoutes(app: FastifyInstance) {
   });
 
   app.patch('/databases/:id/schema/tables/:table/columns/:column/rename', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
 
     const { id, table, column } = request.params as any;
     const body = (request.body as any) || {};
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     if (typeof body.name !== 'string' || !body.name.trim()) {
@@ -143,11 +139,10 @@ export default async function schemaManagementRoutes(app: FastifyInstance) {
   });
 
   app.patch('/databases/:id/schema/tables/:table/columns/:column/type', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
 
     const { id, table, column } = request.params as any;
     const body = (request.body as any) || {};
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     if (typeof body.type !== 'string' || !body.type.trim()) {
@@ -179,10 +174,9 @@ export default async function schemaManagementRoutes(app: FastifyInstance) {
   });
 
   app.delete('/databases/:id/schema/tables/:table/columns/:column', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
 
     const { id, table, column } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     try {

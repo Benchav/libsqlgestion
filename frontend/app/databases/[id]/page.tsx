@@ -53,6 +53,7 @@ type DatabaseDetail = {
     publicError?: string;
   };
   metadata?: Record<string, unknown>;
+  access?: { canWrite?: boolean; canManage?: boolean; canRead?: boolean; level?: string } | null;
   createdAt: string;
   project?: { id: string; name: string };
 };
@@ -122,6 +123,8 @@ export default function DatabaseDetailPage() {
   const [usageError, setUsageError] = useState('');
   const usageAbortRef = useRef<AbortController | null>(null);
   const usageLoadedAtRef = useRef(0);
+  const canWrite = Boolean(database?.access?.canWrite);
+  const canManage = Boolean(database?.access?.canManage);
 
   async function loadDatabase() {
     try {
@@ -221,6 +224,7 @@ export default function DatabaseDetailPage() {
 
   async function handleConvertToPublic(event: React.FormEvent) {
     event.preventDefault();
+    if (!canWrite) return;
     setConvertError('');
     setIsConverting(true);
     try {
@@ -241,6 +245,7 @@ export default function DatabaseDetailPage() {
   }
 
   async function handleRevealToken() {
+    if (!canWrite) return;
     setTokenStatus('loading');
     setTokenMessage('Revealing current token...');
     try {
@@ -257,6 +262,7 @@ export default function DatabaseDetailPage() {
   }
 
   async function handleRotateToken() {
+    if (!canWrite) return;
     const message = database?.runtimeProvider === 'sqld-namespace'
       ? 'Create a new token? The panel token will stop working immediately. Tokens issued directly against the sqld URL may remain valid until they expire.'
       : 'Create a new token? The current token will stop working immediately.';
@@ -469,7 +475,7 @@ export default function DatabaseDetailPage() {
             </div>
 
             <div className="flex items-center gap-3">
-              {database?.runtimeProvider === 'local-file' && (
+              {database?.runtimeProvider === 'local-file' && canWrite && (
                 <button
                   onClick={() => {
                     setConvertSubdomain(suggestSubdomain(database.name));
@@ -481,12 +487,14 @@ export default function DatabaseDetailPage() {
                   <Zap size={16} /> Make public libSQL
                 </button>
               )}
-              <button
-                onClick={() => setIsEditOpen(true)}
-                className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
-              >
-                <Pencil size={16} /> Edit Database
-              </button>
+              {canWrite && (
+                <button
+                  onClick={() => setIsEditOpen(true)}
+                  className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
+                >
+                  <Pencil size={16} /> Edit Database
+                </button>
+              )}
               <DatabaseExportMenu
                 databaseId={id}
                 databaseName={database?.name || 'database'}
@@ -510,6 +518,14 @@ export default function DatabaseDetailPage() {
         {error && (
           <div className="mb-6 bg-red-500/10 border border-red-500/20 text-red-400 px-4 py-3 rounded-lg text-sm">
             {error}
+          </div>
+        )}
+
+        {database && database.access && !database.access.canWrite && (
+          <div className="mb-6 rounded-lg border border-blue-500/25 bg-blue-500/10 px-4 py-3 text-sm text-blue-200">
+            Tienes acceso de <strong>solo lectura</strong> a esta base de datos. Puedes ver el esquema,
+            ejecutar consultas <code className="font-mono">SELECT</code> y exportar/descargar datos;
+            las acciones de escritura, tokens y configuración están deshabilitadas.
           </div>
         )}
 
@@ -818,23 +834,28 @@ export default function DatabaseDetailPage() {
                       <p className="text-xs text-zinc-400">
                         The token is not stored in the browser. Reveal the current token or create a new one.
                       </p>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <button
-                          onClick={handleRevealToken}
-                          disabled={tokenStatus === 'loading'}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-sans text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
-                        >
-                          <Eye size={14} /> Show current token
-                        </button>
-                        <button
-                          onClick={handleRotateToken}
-                          disabled={tokenStatus === 'loading'}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 font-sans text-xs font-medium text-blue-300 hover:bg-blue-500/20 disabled:opacity-50"
-                        >
-                          <RefreshCw size={14} /> Create new token
-                        </button>
-
-                      </div>
+                      {canWrite ? (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            onClick={handleRevealToken}
+                            disabled={tokenStatus === 'loading'}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-sans text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                          >
+                            <Eye size={14} /> Show current token
+                          </button>
+                          <button
+                            onClick={handleRotateToken}
+                            disabled={tokenStatus === 'loading'}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 font-sans text-xs font-medium text-blue-300 hover:bg-blue-500/20 disabled:opacity-50"
+                          >
+                            <RefreshCw size={14} /> Create new token
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-zinc-500">
+                          El acceso de solo lectura no permite revelar ni crear tokens.
+                        </p>
+                      )}
                       {tokenStatus === 'loading' && (
                         <p className="text-xs text-zinc-400">{tokenMessage || 'Working...'}</p>
                       )}
@@ -1042,6 +1063,7 @@ await client.execute(\`
           <div className="mt-6">
             <DatabaseProtectionCard
               database={database}
+              canWrite={canWrite}
               onUpdated={(updated) => setDatabase(updated)}
             />
           </div>
@@ -1051,6 +1073,7 @@ await client.execute(\`
           <div className="mt-6">
             <SnapshotsCard
               database={database}
+              canWrite={canWrite}
               onRestored={(newDatabaseId, newToken, newDatabaseName) => {
                 setEphemeralDatabaseToken(
                   newDatabaseId,
@@ -1063,10 +1086,12 @@ await client.execute(\`
           </div>
         )}
 
-        {database && (
+        {database && canWrite && (
           <div className="mt-6">
             <DatabaseDangerZone
               database={database}
+              canWrite={canWrite}
+              canManage={canManage}
               onTokenInvalidated={handleTokenInvalidated}
               onDeleted={handleDatabaseDeleted}
             />
@@ -1074,7 +1099,7 @@ await client.execute(\`
         )}
       </div>
 
-      {isEditOpen && database && (
+      {isEditOpen && database && canWrite && (
         <EditDatabaseModal
           database={database}
           onClose={() => setIsEditOpen(false)}
@@ -1085,7 +1110,7 @@ await client.execute(\`
         />
       )}
 
-      {isConvertOpen && database && (
+      {isConvertOpen && database && canWrite && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px] modal-backdrop">
           <div className="w-full max-w-[560px] rounded-xl border border-zinc-800/80 bg-[#0f0f0f] p-6 shadow-2xl modal-content">
             <div className="mb-6 flex items-start justify-between gap-4">

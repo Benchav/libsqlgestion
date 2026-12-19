@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, ManyToOne, CreateDateColumn, UpdateDateColumn, Unique } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, CreateDateColumn, UpdateDateColumn, Unique } from 'typeorm';
 import { Project } from './Project';
 import { User } from './User';
 
@@ -13,6 +13,14 @@ export class ProjectMember {
 
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   user!: User;
+
+  /**
+   * Project-scoped access for non-owner members. `editor` is the default so
+   * rows that existed before project sharing was introduced preserve access.
+   * The owner is always resolved from `Project.owner`, never from this column.
+   */
+  @Column({ default: 'editor' })
+  accessLevel!: 'viewer' | 'editor';
 
   @CreateDateColumn()
   createdAt!: Date;

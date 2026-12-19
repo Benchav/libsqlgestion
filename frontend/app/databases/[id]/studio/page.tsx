@@ -45,7 +45,7 @@ function currentFullscreenElement() {
 
 type ColumnMeta = { cid: number; name: string; type: string; notnull: number; pk: number };
 type TableSchema = { table: string; kind: 'table' | 'view'; rowCount: number | null; columns: ColumnMeta[]; foreignKeys: unknown[] };
-type DatabaseInfo = { id: string; name: string; type: string; status: string };
+type DatabaseInfo = { id: string; name: string; type: string; status: string; access?: { canWrite?: boolean; canManage?: boolean } | null };
 type RowMode = 'insert' | 'edit';
 type MenuTarget =
   | { type: 'table'; table: string }
@@ -100,6 +100,7 @@ export default function StudioPage() {
   const dbId = params?.id as string;
 
   const [database, setDatabase] = useState<DatabaseInfo | null>(null);
+  const canWrite = Boolean(database?.access?.canWrite);
   const [tables, setTables] = useState<TableSchema[]>([]);
   const [rowCounts, setRowCounts] = useState<Record<string, number>>({});
   const tablesRef = useRef<TableSchema[]>([]);
@@ -789,7 +790,7 @@ export default function StudioPage() {
   }, []);
 
   const contextMenuItems = useMemo<ContextMenuItem[]>(() => {
-    if (!contextMenu.target) return [];
+    if (!canWrite || !contextMenu.target) return [];
     const target = contextMenu.target;
 
     if (target.type === 'table') {
@@ -818,7 +819,7 @@ export default function StudioPage() {
       { label: 'Edit row', icon: <Pencil size={14} />, onClick: () => handleOpenEditRow(target.rowIndex) },
       { label: 'Delete row', icon: <Trash2 size={14} />, danger: true, separatorBefore: true, onClick: () => handleDeleteRow(target.rowIndex) },
     ];
-  }, [contextMenu.target, currentTableSchema]);
+  }, [canWrite, contextMenu.target, currentTableSchema]);
 
   async function confirmDeleteTable() {
     if (!deleteTarget || !activeTable) return;
@@ -965,6 +966,13 @@ export default function StudioPage() {
           </div>
         )}
 
+        {database && !canWrite && (
+          <div className="mx-4 mt-4 rounded-lg border border-blue-500/25 bg-blue-500/10 px-4 py-2.5 text-xs text-blue-200 flex-shrink-0">
+            Acceso de <strong>solo lectura</strong>: puedes explorar tablas y ejecutar consultas{' '}
+            <code className="font-mono">SELECT</code>. La edición de datos y esquema está deshabilitada.
+          </div>
+        )}
+
         <div className="flex-1 flex min-h-0 overflow-hidden">
           <TableSidebar
             tables={visibleSchemas.map((t) => ({ table: t.table, kind: t.kind, rowCount: rowCounts[t.table] ?? t.rowCount, columns: t.columns.map((c) => ({ name: c.name, type: c.type, pk: c.pk })) }))}
@@ -980,7 +988,9 @@ export default function StudioPage() {
             onCreateDiagram={diagramSession.openCreateDialog}
             onManageDiagrams={diagramSession.openManageDialog}
             onRefresh={() => loadSchema(true)}
-            onTableMenu={(table, event) => openContextMenu(event.clientX, event.clientY, { type: 'table', table })}
+            onTableMenu={(table, event) => {
+              if (canWrite) openContextMenu(event.clientX, event.clientY, { type: 'table', table });
+            }}
             loading={schemaLoading}
             diagramReady={diagramSession.hydrated}
             canCreateDiagram={Boolean(diagramSchema) && !diagramSchemaError}
@@ -1018,29 +1028,31 @@ export default function StudioPage() {
                   <div className="text-xs uppercase tracking-wider text-zinc-500">Selected table</div>
                   <div className="text-sm font-medium text-zinc-100">{activeTable}</div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleOpenAddColumn}
-                    className="inline-flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20"
-                  >
-                    <Plus size={14} /> Add column
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenRenameTable(activeTable)}
-                    className="inline-flex items-center gap-2 rounded-md border border-zinc-800 bg-[#0f0f0f] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800"
-                  >
-                    <Pencil size={14} /> Rename
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteTable(activeTable)}
-                    className="inline-flex items-center gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
-                  >
-                    <AlertTriangle size={14} /> Delete
-                  </button>
-                </div>
+                {canWrite && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenAddColumn}
+                      className="inline-flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                    >
+                      <Plus size={14} /> Add column
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenRenameTable(activeTable)}
+                      className="inline-flex items-center gap-2 rounded-md border border-zinc-800 bg-[#0f0f0f] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800"
+                    >
+                      <Pencil size={14} /> Rename
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteTable(activeTable)}
+                      className="inline-flex items-center gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
+                    >
+                      <AlertTriangle size={14} /> Delete
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1060,6 +1072,7 @@ export default function StudioPage() {
                       onClick={() => setSelectedColumn(column.name)}
                       onContextMenu={(event) => {
                         event.preventDefault();
+                        if (!canWrite) return;
                         openContextMenu(event.clientX, event.clientY, { type: 'column', column: column.name });
                       }}
                       className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${selectedColumn === column.name ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-zinc-800 bg-[#0f0f0f] text-zinc-300 hover:bg-zinc-800'}`}
@@ -1069,7 +1082,7 @@ export default function StudioPage() {
                     </button>
                   ))}
                 </div>
-                {selectedColumn && (
+                {selectedColumn && canWrite && (
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-800 pt-3">
                     <button type="button" onClick={() => handleOpenRenameColumn(selectedColumn)} className="rounded-md border border-zinc-800 bg-[#0f0f0f] px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800">Rename column</button>
                     <button type="button" onClick={() => handleOpenChangeColumnType(selectedColumn)} className="rounded-md border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-200 hover:bg-amber-500/20">Change type</button>
@@ -1086,7 +1099,7 @@ export default function StudioPage() {
                 columns={currentTableSchema.columns}
                 rows={rows}
                 totalRows={totalRows}
-                readOnly={currentTableSchema.kind === 'view'}
+                readOnly={currentTableSchema.kind === 'view' || !canWrite}
                 page={page}
                 pageSize={PAGE_SIZE}
                 onPageChange={setPage}
@@ -1099,8 +1112,12 @@ export default function StudioPage() {
                 onAddRow={handleAddRow}
                 onInsertRow={handleOpenInsertRow}
                 loading={gridLoading}
-                onColumnMenu={(column, event) => openContextMenu(event.clientX, event.clientY, { type: 'column', column })}
-                onRowMenu={(rowIndex, event) => openContextMenu(event.clientX, event.clientY, { type: 'row', rowIndex })}
+                onColumnMenu={(column, event) => {
+                  if (canWrite) openContextMenu(event.clientX, event.clientY, { type: 'column', column });
+                }}
+                onRowMenu={(rowIndex, event) => {
+                  if (canWrite) openContextMenu(event.clientX, event.clientY, { type: 'row', rowIndex });
+                }}
               />
             ) : activeTab === 'data' && !activeTable ? (
               <div className="flex-1 flex items-center justify-center px-6 text-center text-sm text-zinc-500">
@@ -1128,6 +1145,7 @@ export default function StudioPage() {
                 loading={sqlLoading}
                 loadingMore={sqlLoadingMore}
                 result={sqlResult}
+                readOnly={!canWrite}
               />
             ) : null}
           </div>

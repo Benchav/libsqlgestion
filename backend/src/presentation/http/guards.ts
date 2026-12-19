@@ -1,8 +1,31 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { userHasPermission, userIsAdmin } from '../../application/auth/authorization';
+import { getUserRoles, userHasPermission } from '../../application/auth/authorization';
+import {
+  hasRequiredProjectAccess,
+  ProjectAccess,
+  resolveProjectAccess,
+} from '../../application/auth/project-access';
 import { AppDataSource } from '../../infrastructure/db/data-source';
 import { Project } from '../../domain/entities/Project';
 import { Database } from '../../domain/entities/Database';
+
+export type ProjectAccessRequirement = 'read' | 'write' | 'manage';
+
+async function resolveRequestActor(request: FastifyRequest) {
+  const user = (request as any).user;
+  if (!user?.sub) return null;
+  const roles = Array.isArray(user.roles) ? user.roles : await getUserRoles(user.sub);
+  return { sub: user.sub as string, roles: roles as string[] };
+}
+
+function denyInsufficientAccess(reply: FastifyReply, required: ProjectAccessRequirement) {
+  reply.code(403).send({
+    error: 'forbidden',
+    code: 'INSUFFICIENT_PROJECT_ACCESS',
+    required,
+  });
+  return null;
+}
 
 export async function ensurePermission(request: FastifyRequest, reply: FastifyReply, permission: string) {
   const user = (request as any).user;
@@ -20,9 +43,20 @@ export async function ensurePermission(request: FastifyRequest, reply: FastifyRe
   return true;
 }
 
-export async function ensureProjectAccess(request: FastifyRequest, reply: FastifyReply, projectId: string) {
-  const user = (request as any).user;
-  if (!user?.sub) {
+/**
+ * Loads a project and attaches the caller's effective access as `access`.
+ * Owners and global admins can manage; editors can read/write; viewers can
+ * only read. Global `readonly`/`operator` roles do not grant project data
+ * access by themselves.
+ */
+export async function ensureProjectAccess(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  projectId: string,
+  required: ProjectAccessRequirement = 'read',
+) {
+  const actor = await resolveRequestActor(request);
+  if (!actor) {
     reply.code(401).send({ error: 'unauthorized' });
     return null;
   }
@@ -37,20 +71,30 @@ export async function ensureProjectAccess(request: FastifyRequest, reply: Fastif
     return null;
   }
 
-  const isOwner = project.owner?.id === user.sub;
-  const isMember = project.members?.some((member) => member.user?.id === user.sub);
-  const isAdmin = user.roles?.includes('admin') || user.roles?.includes('superadmin') || (await userIsAdmin(user.sub));
-  if (!isOwner && !isMember && !isAdmin) {
+  const access = resolveProjectAccess(project, actor);
+  if (!access) {
     reply.code(403).send({ error: 'forbidden' });
     return null;
   }
+  if (!hasRequiredProjectAccess(access, required)) {
+    return denyInsufficientAccess(reply, required);
+  }
 
-  return project;
+  return Object.assign(project, { access });
 }
 
-export async function ensureDatabaseAccess(request: FastifyRequest, reply: FastifyReply, databaseId: string) {
-  const user = (request as any).user;
-  if (!user?.sub) {
+/**
+ * Resolves database access through its project's ownership/membership.
+ * The returned database carries the caller's effective `access`.
+ */
+export async function ensureDatabaseAccess(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  databaseId: string,
+  required: ProjectAccessRequirement = 'read',
+) {
+  const actor = await resolveRequestActor(request);
+  if (!actor) {
     reply.code(401).send({ error: 'unauthorized' });
     return null;
   }
@@ -65,14 +109,17 @@ export async function ensureDatabaseAccess(request: FastifyRequest, reply: Fasti
     return null;
   }
 
-  const project = database.project;
-  const isOwner = project?.owner?.id === user.sub;
-  const isMember = project?.members?.some((member) => member.user?.id === user.sub);
-  const isAdmin = user.roles?.includes('admin') || user.roles?.includes('superadmin') || (await userIsAdmin(user.sub));
-  if (!isOwner && !isMember && !isAdmin) {
+  const access = resolveProjectAccess(database.project, actor);
+  if (!access) {
     reply.code(403).send({ error: 'forbidden' });
     return null;
   }
+  if (!hasRequiredProjectAccess(access, required)) {
+    return denyInsufficientAccess(reply, required);
+  }
 
-  return database;
+  if (database.project) {
+    Object.assign(database.project, { access });
+  }
+  return Object.assign(database, { access }) as typeof database & { access: ProjectAccess };
 }

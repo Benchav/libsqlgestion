@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { AppShell } from '../../components/AppShell';
 import { OffsiteBackupCard } from '../../components/settings/OffsiteBackupCard';
 import { apiRequest } from '../../lib/api';
-import { User, Shield, Terminal, Globe, Plus, CheckCircle2, XCircle, Pencil, KeyRound, Mail, UserPlus, X, RefreshCw } from 'lucide-react';
+import { User, Shield, Terminal, Globe, Plus, CheckCircle2, XCircle, Pencil, KeyRound, Mail, UserPlus, X, RefreshCw, Trash2, AlertTriangle } from 'lucide-react';
 
 type UserInfo = {
   id?: string;
@@ -57,6 +57,7 @@ export default function SettingsPage() {
   const [accountMessage, setAccountMessage] = useState('');
   const [addUserOpen, setAddUserOpen] = useState(false);
   const [editUser, setEditUser] = useState<UserRecord | null>(null);
+  const [deleteUser, setDeleteUser] = useState<UserRecord | null>(null);
 
   const canManageUsers = Boolean(user?.permissions?.includes('users.write'));
   const canReadUsers = Boolean(user?.permissions?.includes('users.read'));
@@ -122,6 +123,12 @@ export default function SettingsPage() {
   async function handleUserUpdated() {
     setEditUser(null);
     setAccountMessage('User updated.');
+    await loadUsers();
+  }
+
+  async function handleUserDeleted() {
+    setDeleteUser(null);
+    setAccountMessage('Usuario eliminado.');
     await loadUsers();
   }
 
@@ -431,14 +438,24 @@ export default function SettingsPage() {
                               && u.id !== user?.sub
                               && (isSuperadmin || !u.roles?.includes('superadmin'))
                               && (
-                                <button
-                                  type="button"
-                                  onClick={() => setEditUser(u)}
-                                  className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
-                                  title="Edit user"
-                                >
-                                  <Pencil size={14} />
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditUser(u)}
+                                    className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+                                    title="Edit user"
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteUser(u)}
+                                    className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                                    title="Eliminar usuario"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </>
                               )}
                             {canManageUsers && (isSuperadmin || !u.roles?.includes('superadmin')) ? (
                               <select
@@ -535,6 +552,14 @@ export default function SettingsPage() {
           isSelf={editUser.id === (user?.id || user?.sub)}
           onClose={() => setEditUser(null)}
           onUpdated={handleUserUpdated}
+        />
+      )}
+
+      {deleteUser && (
+        <DeleteUserModal
+          target={deleteUser}
+          onClose={() => setDeleteUser(null)}
+          onDeleted={handleUserDeleted}
         />
       )}
     </AppShell>
@@ -868,6 +893,95 @@ function EditUserModal({ target, isSelf, onClose, onUpdated }: {
           <button type="submit" disabled={saving || !email.trim() || (password.length > 0 && password.length < 8)} className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-white disabled:cursor-wait disabled:opacity-50">
             {saving && <RefreshCw size={14} className="animate-spin" />}
             {saving ? 'Saving...' : 'Save changes'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+}
+
+function DeleteUserModal({ target, onClose, onDeleted }: {
+  target: UserRecord;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [confirmText, setConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+
+  const confirmed = confirmText.trim().toLowerCase() === 'eliminar';
+
+  async function handleDelete(event: React.FormEvent) {
+    event.preventDefault();
+    if (!confirmed || deleting) return;
+    setError('');
+    setDeleting(true);
+    try {
+      await apiRequest(`/users/${target.id}`, { method: 'DELETE' });
+      onDeleted();
+    } catch (err: any) {
+      setError(err.message || 'No se pudo eliminar el usuario.');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <ModalShell
+      title="¿Deseas eliminar este usuario?"
+      description={`Se eliminará la cuenta ${target.email} y se cerrarán todas sus sesiones.`}
+      onClose={onClose}
+      busy={deleting}
+    >
+      {error && (
+        <div className="mb-4 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm text-red-400">
+          {error}
+        </div>
+      )}
+
+      <div className="mb-5 flex items-start gap-3 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2.5 text-xs leading-relaxed text-red-200">
+        <AlertTriangle size={15} className="mt-0.5 shrink-0 text-red-300" />
+        <span>
+          Esta acción es permanente. Si el usuario posee proyectos, la eliminación se bloqueará
+          para no borrar sus bases de datos; primero elimina o transfiere esos proyectos.
+        </span>
+      </div>
+
+      <form onSubmit={handleDelete} className="space-y-4">
+        <div>
+          <label className="mb-2 block text-sm font-medium text-zinc-300">
+            Escribe <span className="font-mono text-zinc-100">eliminar</span> para confirmar
+          </label>
+          <input
+            autoFocus
+            type="text"
+            value={confirmText}
+            onChange={(event) => {
+              setConfirmText(event.target.value);
+              if (error) setError('');
+            }}
+            disabled={deleting}
+            placeholder="eliminar"
+            autoComplete="off"
+            className="w-full rounded-lg border border-zinc-800 bg-[#050505] px-3 py-2 text-sm text-zinc-100 focus:border-zinc-600 focus:outline-none disabled:opacity-60"
+          />
+        </div>
+        <div className="flex justify-end gap-3 border-t border-zinc-800/60 pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={deleting}
+            className="px-4 py-2 text-sm text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={!confirmed || deleting}
+            className="inline-flex items-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {deleting && <RefreshCw size={14} className="animate-spin" />}
+            {deleting ? 'Eliminando...' : 'Eliminar usuario'}
           </button>
         </div>
       </form>

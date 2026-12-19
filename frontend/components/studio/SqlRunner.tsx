@@ -8,6 +8,7 @@ type Props = {
   onLoadMore?: () => void;
   loading: boolean;
   loadingMore?: boolean;
+  readOnly?: boolean;
   result: {
     ok: boolean;
     rows?: unknown[];
@@ -25,7 +26,7 @@ type Props = {
   } | null;
 };
 
-export function SqlRunner({ onExecute, onLoadMore, loading, loadingMore = false, result }: Props) {
+export function SqlRunner({ onExecute, onLoadMore, loading, loadingMore = false, readOnly = false, result }: Props) {
   const [sql, setSql] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -47,6 +48,11 @@ export function SqlRunner({ onExecute, onLoadMore, loading, loadingMore = false,
         <div className="flex items-center gap-2">
           <Database size={16} className="text-zinc-400" />
           <span className="font-semibold text-zinc-100">SQL console</span>
+          {readOnly && (
+            <span className="rounded border border-blue-500/25 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-blue-300">
+              Solo lectura
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-zinc-500 font-mono bg-zinc-800/50 px-2 py-1 rounded">Ctrl+Enter</span>
@@ -68,7 +74,7 @@ export function SqlRunner({ onExecute, onLoadMore, loading, loadingMore = false,
           className="w-full bg-[#18181b] border border-zinc-800 rounded-lg p-3 font-mono text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600 transition-colors custom-scrollbar resize-none"
           value={sql}
           onChange={(e) => setSql(e.target.value)}
-          placeholder="SELECT * FROM users LIMIT 50;"
+          placeholder={readOnly ? 'SELECT * FROM users LIMIT 50;  (solo lectura: solo SELECT)' : 'SELECT * FROM users LIMIT 50;'}
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
               e.preventDefault();

@@ -60,6 +60,21 @@ export const createProjectSchema = z.object({
   name: nonEmptyString,
 });
 
+export const projectMemberAccessLevelSchema = z.enum(['viewer', 'editor']);
+
+export const addProjectMemberSchema = z.object({
+  email: z.string().trim().email().max(254),
+  accessLevel: projectMemberAccessLevelSchema,
+});
+
+export const updateProjectMemberSchema = z.object({
+  accessLevel: projectMemberAccessLevelSchema,
+});
+
+export const transferProjectOwnershipSchema = z.object({
+  userId: z.string().uuid(),
+});
+
 export const backupDatabaseSchema = z.object({
   name: nonEmptyString,
 });

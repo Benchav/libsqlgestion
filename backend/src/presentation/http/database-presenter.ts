@@ -35,11 +35,16 @@ export function presentSafeProject(project: any) {
     : user;
   const owner = safeUser(project.owner);
   const members = Array.isArray(project.members)
-    ? project.members.map((member: any) => (
-      member && typeof member === 'object'
-        ? { ...member, user: safeUser(member.user) }
-        : member
-    ))
+    ? project.members.map((member: any) => {
+      if (!member || typeof member !== 'object') return member;
+      const isOwner = Boolean(project.owner?.id && member.user?.id === project.owner.id);
+      return {
+        ...member,
+        user: safeUser(member.user),
+        isOwner,
+        accessLevel: isOwner ? 'owner' : (member.accessLevel === 'viewer' ? 'viewer' : 'editor'),
+      };
+    })
     : project.members;
   return { ...project, owner, members };
 }

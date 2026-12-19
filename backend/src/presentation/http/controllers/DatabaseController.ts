@@ -9,7 +9,8 @@ import { DatabaseService } from '../../../application/databases/DatabaseService'
 import { AnalyticsService, DatabaseIoSummary } from '../../../application/analytics/AnalyticsService';
 import { resolveDatabaseStorage } from '../../../application/databases/database-storage';
 import { userHasPermission } from '../../../application/auth/authorization';
-import { ensurePermission, ensureDatabaseAccess, ensureProjectAccess } from '../guards';
+import { ensureDatabaseAccess, ensureProjectAccess } from '../guards';
+import { isGlobalAdminRoles, resolveProjectAccess } from '../../../application/auth/project-access';
 import { parseAndValidate, createDatabaseSchema, importSqliteSchema, updateDatabaseSchema, updateDatabaseProtectionSchema, backupDatabaseSchema, pageQuerySchema, convertToRuntimeSchema, storageModeSchema } from '../../../types/validations';
 import { ValidationError } from '../../../types/validations';
 import { AppDataSource } from '../../../infrastructure/db/data-source';
@@ -31,6 +32,14 @@ import {
 let lastStagingCleanupAt = 0;
 const STAGING_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 
+function requestActor(request: FastifyRequest) {
+  const user = (request as any).user;
+  return {
+    sub: user?.sub as string | undefined,
+    roles: Array.isArray(user?.roles) ? (user.roles as string[]) : [],
+  };
+}
+
 function formatHranaValue(val: any) {
   if (val === null || val === undefined) return { type: 'null' };
   if (typeof val === 'number') {
@@ -51,11 +60,25 @@ export default async function databaseRoutes(app: FastifyInstance) {
   const analyticsService = new AnalyticsService();
 
   app.get('/databases', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
+    const actor = requestActor(request);
+    if (!actor.sub) return reply.status(401).send({ error: 'unauthorized' });
     try {
       const query = parseAndValidate(pageQuerySchema, request.query || {}, 'query');
-      const databases = await databaseService.listDatabases((request.query as any)?.projectId);
-      const enriched = databases.map((db) => presentDatabase(db));
+      const projectId = (request.query as any)?.projectId as string | undefined;
+      if (projectId) {
+        const projectAccess = await ensureProjectAccess(request, reply, projectId, 'read');
+        if (!projectAccess) return;
+      }
+      const includeAll = isGlobalAdminRoles(actor.roles);
+      const databases = await databaseService.listAccessibleDatabases(actor.sub, {
+        includeAll,
+        projectId,
+      });
+      const enriched = databases.map((db) => {
+        const access = resolveProjectAccess(db.project, actor);
+        if (db.project) Object.assign(db.project, { access });
+        return presentDatabase(Object.assign(db, { access }));
+      });
 
       if (query.page && query.limit) {
         const start = (query.page - 1) * query.limit;
@@ -77,7 +100,6 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/storage-capabilities', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     try {
       return reply.send(await databaseService.getStorageCapabilities());
     } catch (err: any) {
@@ -86,30 +108,36 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const body = parseAndValidate(createDatabaseSchema, request.body, 'create database');
+    const projectAccess = await ensureProjectAccess(request, reply, body.projectId, 'write');
+    if (!projectAccess) return;
     try {
       const result = await databaseService.createDatabase(body.projectId, body);
-      return reply.status(201).send({ database: presentDatabase(result.database), token: result.token });
+      return reply.status(201).send({
+        database: presentDatabase(Object.assign(result.database, { access: projectAccess.access })),
+        token: result.token,
+      });
     } catch (err: any) {
       return reply.status(err?.statusCode || 500).send({ error: err?.message || 'failed to create database' });
     }
   });
 
   app.post('/databases/import-sqlite', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const body = parseAndValidate(importSqliteSchema, request.body, 'import sqlite');
+    const projectAccess = await ensureProjectAccess(request, reply, body.projectId, 'write');
+    if (!projectAccess) return;
     try {
       const result = await databaseService.importExistingSqlite(body.projectId, body);
-      return reply.status(201).send({ ...result, database: presentDatabase(result.database) });
+      return reply.status(201).send({
+        ...result,
+        database: presentDatabase(Object.assign(result.database, { access: projectAccess.access })),
+      });
     } catch (err: any) {
       return reply.status(err?.statusCode || 500).send({ error: err?.message || 'failed to import database' });
     }
   });
 
   app.post('/databases/import-upload', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
-
     const fields: Record<string, string> = {};
     let uploadedPath = '';
     let uploadedFileName = '';
@@ -179,8 +207,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
         return reply.status(422).send({ error: 'storageMode must be auto, local, namespace or runtime' });
       }
 
-      const access = await ensureProjectAccess(request, reply, fields.projectId);
-      if (!access) return;
+      const projectAccess = await ensureProjectAccess(request, reply, fields.projectId, 'write');
+      if (!projectAccess) return;
 
       const result = await databaseService.importExistingSqlite(fields.projectId, {
         name: fields.name,
@@ -191,7 +219,10 @@ export default async function databaseRoutes(app: FastifyInstance) {
         sourceIsUpload: true,
       });
       await cleanupUpload();
-      return reply.status(201).send({ ...result, database: presentDatabase(result.database) });
+      return reply.status(201).send({
+        ...result,
+        database: presentDatabase(Object.assign(result.database, { access: projectAccess.access })),
+      });
     } catch (err: any) {
       await cleanupUpload();
       const gzipFailure = isGzipUpload && (
@@ -220,19 +251,15 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/:id', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
-    if (!access) return;
-    const database = await databaseService.getDatabase(id);
-    if (!database) return reply.status(404).send({ error: 'database not found' });
+    const database = await ensureDatabaseAccess(request, reply, id, 'read');
+    if (!database) return;
     return reply.send({ database: presentDatabase(database) });
   });
 
   app.get('/databases/:id/usage', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     let storage = { bytes: 0, available: false, checkedAt: new Date().toISOString() };
@@ -264,9 +291,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/health-check', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
     try {
       const database = await databaseService.refreshRuntimeHealth(id, { publicTimeoutMs: 5000 });
@@ -279,10 +305,9 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.patch('/databases/:id', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
     const body = parseAndValidate(updateDatabaseSchema, request.body, 'update database');
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     try {
       const database = await databaseService.updateDatabase(id, body);
@@ -293,9 +318,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.patch('/databases/:id/protection', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
 
     const body = parseAndValidate(updateDatabaseProtectionSchema, request.body || {}, 'database protection');
@@ -316,9 +340,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.delete('/databases/:id', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'manage');
     if (!access) return;
     try {
       const result = await databaseService.deleteDatabase(id);
@@ -332,9 +355,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/invalidate-tokens', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     try {
       const result = await databaseService.invalidateTokens(
@@ -355,9 +377,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.patch('/databases/:id/rotate-token', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     try {
       const result = await databaseService.rotateToken(id);
@@ -369,9 +390,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/reveal-token', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     try {
       const result = await databaseService.revealToken(id);
@@ -384,9 +404,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/test-connection', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
     const result = await databaseService.testConnection(id);
     if (!result.ok) {
@@ -397,9 +416,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.get('/databases/:id/download', { preHandler: [app.authenticate as any], config: { compress: false } }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
     try {
       const database = await databaseService.getDatabase(id);
@@ -423,9 +441,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/convert-to-local', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     try {
       const database = await databaseService.convertNamespaceDatabaseToLocal(id);
@@ -436,9 +453,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/convert-to-runtime', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     const body = parseAndValidate(convertToRuntimeSchema, request.body || {}, 'convert to runtime');
     try {
@@ -452,9 +468,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   // Preferred entry point for the panel. LIBSQL_CONVERSION_MODE decides
   // between the shared sqld namespace (no Docker) and a dedicated runtime.
   app.post('/databases/:id/convert-to-public', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     const body = parseAndValidate(convertToRuntimeSchema, request.body || {}, 'convert to public libSQL');
     try {
@@ -466,9 +481,8 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/convert-to-namespace', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     const body = parseAndValidate(convertToRuntimeSchema, request.body || {}, 'convert to namespace');
     try {
@@ -480,10 +494,9 @@ export default async function databaseRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/backup', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
     const body = parseAndValidate(backupDatabaseSchema, request.body, 'backup database');
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     try {
       const result = await databaseService.backupDatabase(id, { name: body.name });

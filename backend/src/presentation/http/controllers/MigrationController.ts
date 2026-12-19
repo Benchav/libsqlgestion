@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { MigrationService } from '../../../application/databases/MigrationService';
-import { ensurePermission, ensureDatabaseAccess } from '../guards';
+import { ensureDatabaseAccess } from '../guards';
 import { DatabaseError } from '../../../infrastructure/sqlite/SqliteClient';
 import { DatabaseProtectionError } from '../../../application/databases/database-protection';
 
@@ -8,9 +8,8 @@ export default async function migrationRoutes(app: FastifyInstance) {
   const migrationService = new MigrationService();
 
   app.get('/databases/:id/migrations', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.read'))) return;
     const { id } = request.params as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'read');
     if (!access) return;
 
     try {
@@ -24,10 +23,9 @@ export default async function migrationRoutes(app: FastifyInstance) {
   });
 
   app.post('/databases/:id/migrations', { preHandler: [app.authenticate as any] }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(await ensurePermission(request, reply, 'databases.write'))) return;
     const { id } = request.params as any;
     const body = request.body as any;
-    const access = await ensureDatabaseAccess(request, reply, id);
+    const access = await ensureDatabaseAccess(request, reply, id, 'write');
     if (!access) return;
     if (!body.name || (!body.sql && !body.statements)) return reply.status(400).send({ error: 'name and sql/statements required' });
 
